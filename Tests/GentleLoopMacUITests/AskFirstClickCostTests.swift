@@ -106,6 +106,16 @@ struct AskFirstClickCostTests {
             + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
     }
 
+    /// Main-thread CPU one late click may use: 0.2 s on Apple silicon. The
+    /// hosted Intel CI runner takes about three times as long for the whole
+    /// suite, so the same work gets three times the budget there. The checks
+    /// against the click's own wall time are the same on both.
+    #if arch(arm64)
+    private static let mainCPUBudget = 0.2
+    #else
+    private static let mainCPUBudget = 0.6
+    #endif
+
     /// Measures the main thread, so other suites' main-actor work run in
     /// parallel would count too: run it serially (`swift test --no-parallel`).
     @Test("Late in a long day a click keeps the main thread free while its record is written")
@@ -153,7 +163,7 @@ struct AskFirstClickCostTests {
         // Most of the record (the journal's validation replay, receipt checks,
         // save and sync) is not on the main thread...
         #expect(late.main < 0.5 * late.wall, "\(report)")
-        #expect(late.main < 0.2, "\(report)")
+        #expect(late.main < Self.mainCPUBudget, "\(report)")
         // ...and the main thread kept turning while it ran.
         #expect(late.gap < 0.5 * late.wall, "\(report)")
         #expect(late.beats >= 10, "\(report)")
