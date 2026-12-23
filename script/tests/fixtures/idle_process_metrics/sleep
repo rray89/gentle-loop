@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Runtime metric fixtures advance elapsed process time deterministically, so
+# their regression suite does not need to spend real time between samples.
+exit 0

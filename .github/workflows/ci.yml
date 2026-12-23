@@ -1,0 +1,57 @@
+name: CI
+
+# Builds the package and runs the full regression suite on a GitHub-hosted
+# macOS 26 runner. The test and Release compile commands are the ones
+# Tests/README.md prescribes. The boundary script runs that README's Release
+# boundary probe and also scans the Release binary for Debug-only code.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (macOS 26)
+    # Pull requests and pushes run the job only where the repository is public,
+    # where standard hosted runners are free. In a private copy they are skipped
+    # and cost nothing; a manual run works in both.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      # Serial on purpose: some tests coordinate background work against a
+      # short deadline and starve when the suite runs in parallel.
+      - name: Test (Debug, serial)
+        run: swift test --no-parallel
+
+      # Every test target must also compile against the shipping Release
+      # interfaces. -enable-testing only permits @testable imports. The two
+      # Release steps still run when a test fails, so one run reports all three.
+      - name: Release compile check
+        if: ${{ !cancelled() }}
+        run: swift build -c release --build-tests -Xswiftc -enable-testing
+
+      - name: Release fixture boundary
+        if: ${{ !cancelled() }}
+        run: ./script/verify_release_fixture_boundary.sh

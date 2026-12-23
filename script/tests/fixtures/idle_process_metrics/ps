@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case " $* " in
+  *" cputime=,rss= "*|*" cputime=,etime=,rss= "*)
+    ;;
+  *)
+    exec /bin/ps "$@"
+    ;;
+esac
+
+profile="${GL_RUNTIME_FIXTURE_PROFILE:-idle}"
+state_file="${GL_RUNTIME_FIXTURE_STATE:?fixture state file is required}"
+sample=0
+if [[ -s "$state_file" ]]; then
+  read -r sample <"$state_file"
+fi
+if ((sample > 3)); then
+  echo "unexpected runtime fixture metric call: $sample" >&2
+  exit 2
+fi
+
+case "$profile:$sample" in
+  idle:*)
+    cpu_time='0:10.00'
+    elapsed_time="00:$((10 + sample))"
+    ;;
+  busy:0)
+    cpu_time='0:10.00'
+    elapsed_time='00:10'
+    ;;
+  busy:1)
+    cpu_time='0:11.00'
+    elapsed_time='00:11'
+    ;;
+  busy:2)
+    cpu_time='0:12.00'
+    elapsed_time='00:12'
+    ;;
+  busy:3)
+    cpu_time='0:13.00'
+    elapsed_time='00:13'
+    ;;
+  delayed:0)
+    cpu_time='0:10.00'
+    elapsed_time='00:10'
+    ;;
+  delayed:1)
+    cpu_time='0:10.10'
+    elapsed_time='00:20'
+    ;;
+  delayed:2)
+    cpu_time='0:10.20'
+    elapsed_time='00:30'
+    ;;
+  delayed:3)
+    cpu_time='0:10.30'
+    elapsed_time='00:40'
+    ;;
+  *)
+    echo "unknown runtime fixture profile: $profile" >&2
+    exit 2
+    ;;
+esac
+
+printf '%s\n' "$((sample + 1))" >"$state_file"
+case " $* " in
+  *" cputime=,etime=,rss= "*)
+    printf '%s %s 1024\n' "$cpu_time" "$elapsed_time"
+    ;;
+  *)
+    printf '%s 1024\n' "$cpu_time"
+    ;;
+esac
