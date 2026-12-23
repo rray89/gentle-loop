@@ -19,15 +19,18 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Both jobs run on Intel Macs. GitHub's free Apple silicon runners are short of
+# capacity: jobs wait for hours and can be cancelled before one starts. To go
+# back, change both runs-on labels to macos-26.
 jobs:
   test:
-    name: Build and test (macOS 26)
-    # Pull requests and pushes run the job only where the repository is public,
+    name: Tests (macOS 26)
+    # Pull requests and pushes run the jobs only where the repository is public,
     # where standard hosted runners are free. In a private copy they are skipped
     # and cost nothing; a manual run works in both.
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
-    runs-on: macos-26
-    timeout-minutes: 150
+    runs-on: macos-26-intel
+    timeout-minutes: 240
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,19 +40,33 @@ jobs:
       - name: Toolchain
         run: |
           sw_vers
+          uname -m
           xcodebuild -version
           swift --version
+
+      - name: Build tests (Debug)
+        run: swift build --build-tests
 
       # Serial on purpose: some tests coordinate background work against a
       # short deadline and starve when the suite runs in parallel.
       - name: Test (Debug, serial)
         run: swift test --no-parallel
 
+  release:
+    name: Release checks (macOS 26)
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # Every test target must also compile against the shipping Release
-      # interfaces. -enable-testing only permits @testable imports. The two
-      # Release steps still run when a test fails, so one run reports all three.
+      # interfaces. -enable-testing only permits @testable imports. The
+      # boundary step still runs when this one fails, so one run reports both.
       - name: Release compile check
-        if: ${{ !cancelled() }}
         run: swift build -c release --build-tests -Xswiftc -enable-testing
 
       - name: Release fixture boundary
