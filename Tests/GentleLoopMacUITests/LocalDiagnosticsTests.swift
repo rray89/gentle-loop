@@ -56,8 +56,8 @@ struct LocalDiagnosticsTests {
             through: Self.date("2026-07-29T20:00:00Z")
         )
 
-        #expect(export.contains("2026-07-29,storeKit,purchaseFailed"))
-        #expect(export.contains("network,underOneSecond"))
+        #expect(export.contains("2026-07-29,storeKit,purchaseFailed,underOneSecond"))
+        #expect(!export.contains("storekit_error"))
         #expect(!export.contains("16:12"))
         #expect(!export.contains("appTransactionID"))
         #expect(!export.contains("productID"))
@@ -83,7 +83,7 @@ struct LocalDiagnosticsTests {
 
         #expect(
             export.contains(
-                "session,protectionOverridden,,,,blocked"
+                "session,protectionOverridden,,,blocked"
             )
         )
         #expect(!export.contains("bundle"))

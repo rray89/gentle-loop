@@ -3372,10 +3372,30 @@ public final class GentleLoopAppStore {
         {
             return seed
         }
+        let seedIsToday = timeZone.identifier == timelineSeedTimeZoneIdentifier
+            && calendar.isDate(date, inSameDayAs: timelineSeed.axisStart)
+        if seedIsToday, !TodayTimelineSeedFactory.isEmpty(timelineSeed) {
+            return timelineSeed
+        }
+        // Before the day's first session there is no workday instance yet,
+        // so the axis comes from the saved Workday rather than 9 to 5.
+        let workdayZone = configuration.workdayCalendar.flatMap {
+            TimeZone(identifier: $0.anchorTimeZoneIdentifier)
+        } ?? timeZone
         if
-            timeZone.identifier == timelineSeedTimeZoneIdentifier,
-            calendar.isDate(date, inSameDayAs: timelineSeed.axisStart)
+            let window = try? configuration.workWindow(
+                on: WorkdayCalendar.date(at: date, in: workdayZone),
+                fallbackTimeZone: workdayZone
+            ),
+            let seed = try? TodayTimelineSeedFactory.empty(
+                axisStart: window.startAt,
+                axisEnd: window.endAt,
+                at: date
+            )
         {
+            return seed
+        }
+        if seedIsToday {
             return timelineSeed
         }
         return (try? TodayTimelineSeedFactory.empty(

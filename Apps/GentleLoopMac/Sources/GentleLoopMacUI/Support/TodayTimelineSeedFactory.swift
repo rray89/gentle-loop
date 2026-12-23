@@ -3,6 +3,15 @@ import Foundation
 import GentleLoopCore
 
 enum TodayTimelineSeedFactory {
+    /// Whether `timeline` carries nothing but an empty axis.
+    static func isEmpty(_ timeline: TodayTimeline) -> Bool {
+        timeline == (try? empty(
+            axisStart: timeline.axisStart,
+            axisEnd: timeline.axisEnd,
+            at: timeline.observationBoundary
+        ))
+    }
+
     static func empty(
         at date: Date,
         timeZone: TimeZone

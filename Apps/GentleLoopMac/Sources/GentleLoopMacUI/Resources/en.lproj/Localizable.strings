@@ -152,7 +152,6 @@
 "settings.support.save_copy" = "Save a Copy…";
 "settings.support.export_error" = "Couldn’t Save Support Export";
 "settings.privacy.title" = "Privacy";
-"settings.privacy.link" = "Privacy Policy";
 "settings.privacy.detail" = "Gentle Loop ships no custom product analytics, third-party analytics SDK, session replay, or analytics account identifier. It has no account and no purchase. Your data stays on this Mac.";
 "settings.reset.title" = "Reset";
 "settings.reset.detail" = "Start over on this Mac. Reset removes Gentle Loop settings, schedules, app exclusions, history, and local diagnostics, then returns to onboarding.";

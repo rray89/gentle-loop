@@ -31,6 +31,59 @@ struct TimelinePresentationTests {
         #expect(Set(descriptors.map(\.symbolName)).count == descriptors.count)
     }
 
+    @Test("Axis labels sit on their time and stay inside the axis", arguments: [
+        (0.0, 0.0), (0.25, 80.0), (0.5, 180.0), (0.75, 280.0), (1.0, 360.0),
+    ])
+    func axisLabelsMatchTheLanes(fraction: Double, leading: Double) {
+        #expect(TodayTimelinePresentation.axisLabelLeading(
+            fraction: fraction,
+            labelWidth: 40,
+            axisWidth: 400
+        ) == CGFloat(leading))
+    }
+
+    @Test("Before the first session Today's axis is the saved Workday")
+    @MainActor
+    func axisFollowsSavedWorkdayBeforeFirstSession() throws {
+        // Thursday 1970-01-01 12:00 UTC, with a Workday of 08:30 to 20:00.
+        let zone = TimeZone(secondsFromGMT: 0)!
+        let now = Date(timeIntervalSince1970: 43_200)
+        var configuration = GentleLoopConfiguration.fresh { UUID() }
+        configuration.workdayRules = configuration.workdayRules.map {
+            WorkdayRule(
+                id: $0.id, revision: 1, weekday: $0.weekday, enabled: true,
+                localStartTime: LocalTime(hour: 8, minute: 30),
+                localEndTime: LocalTime(hour: 20, minute: 0)
+            )
+        }
+        let scopeID = UUID()
+        let store = GentleLoopAppStore(
+            sessionState: SessionState(
+                activeIntent: nil,
+                automation: .running,
+                completedIntents: [],
+                routineCompletedFocusCount: 0,
+                commandResultsByID: [:]
+            ),
+            timeline: try TodayTimelineSeedFactory.empty(at: now, timeZone: zone),
+            timeZone: zone,
+            clock: {
+                ClockReading(
+                    wallTime: now,
+                    continuousTime: ContinuousClockReading(
+                        scopeID: scopeID, seconds: 1_000
+                    )
+                )
+            },
+            configuration: configuration,
+            makeID: UUID.init
+        )
+
+        #expect(store.sessionState.currentWorkdayInstanceID == nil)
+        #expect(store.timeline.axisStart == Date(timeIntervalSince1970: 8.5 * 3_600))
+        #expect(store.timeline.axisEnd == Date(timeIntervalSince1970: 20 * 3_600))
+    }
+
     @Test("Scheduled segments are described honestly outside narrow bars")
     func scheduledSegmentDescription() throws {
         let segment = TimelineSegment(

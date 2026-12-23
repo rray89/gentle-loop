@@ -968,16 +968,20 @@ public struct GentleLoopSettingsView: View {
             autosaveInlineError(for: .cadence)
 
             #if DEBUG
-            Section("Internal Save-State Testing") {
-                Button("Show validation failure") {
-                    triggerAutosaveFailure(.validation)
+            // Off unless asked for, because the build script in the README
+            // makes a Debug build.
+            if ProcessInfo.processInfo.environment["GL_SETTINGS_FAILURE_TESTING"] == "1" {
+                Section("Internal Save-State Testing") {
+                    Button("Show validation failure") {
+                        triggerAutosaveFailure(.validation)
+                    }
+                    Button("Show local write failure") {
+                        triggerAutosaveFailure(.storage)
+                    }
+                    Text("These controls test error presentation without changing saved data.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Button("Show local write failure") {
-                    triggerAutosaveFailure(.storage)
-                }
-                Text("These controls test error presentation without changing saved data.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             #endif
 
@@ -1229,12 +1233,6 @@ public struct GentleLoopSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Link(
-                    L10n.string("settings.privacy.link"),
-                    destination: URL(
-                        string: "https://gentleloop.app/privacy"
-                    )!
-                )
             }
 
             Section {

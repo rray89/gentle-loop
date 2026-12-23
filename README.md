@@ -31,8 +31,8 @@ More screenshots, with notes on how they were taken, are in
 - **Breaks that respect what you are doing.** A scheduled Rest can cover the
   screen, or stay on-screen as a countdown in the menu bar. If another app is
   full screen when it starts, it stays on-screen.
-- **Planned and observed time, kept separate.** Today shows what you
-  planned next to what the Mac could observe. Time the app cannot account for is
+- **Planned and observed time, kept separate.** Today keeps planned
+  blocks apart from what the Mac could observe. Time the app cannot account for is
   labelled Unknown rather than guessed.
 - **A command-line tool for agents.** `GentleLoopPlanCLI` lets a coding agent
   read the plan and propose one change at a time. Nothing is written until the
@@ -114,6 +114,10 @@ the confirmation rules, is in the
 
 - On the first day of a new data folder, Today shows the elapsed workday as
   Unknown with no active use.
+- Today's Planned row does not show upcoming blocks from the day's plan yet.
+  Schedule and the menu-bar panel do.
+- With Appearance set to Dark on a Mac in light mode, the menu-bar panel stays
+  light.
 - Full-screen detection is a heuristic. It can miss some games and slide shows,
   and it does not treat a maximised window as full screen.
 - The interface is in English only.

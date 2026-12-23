@@ -42,17 +42,33 @@ public struct TodayTimelineView: View {
     }
 
     private var axisLabels: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: 86)
-            HStack(spacing: 0) {
-                ForEach(0..<5, id: \.self) { index in
-                    Text(axisLabel(at: index))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
+        // The hidden label gives the row one line of height; the visible ones
+        // are placed on the same width the lanes use.
+        Text(axisLabel(at: 0))
+            .font(.caption2)
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay {
+                GeometryReader { proxy in
+                    let axisWidth = proxy.size.width
+                    ZStack(alignment: .leading) {
+                        ForEach(0..<5, id: \.self) { index in
+                            Text(axisLabel(at: index))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .alignmentGuide(.leading) { label in
+                                    -TodayTimelinePresentation.axisLabelLeading(
+                                        fraction: Double(index) / 4,
+                                        labelWidth: label.width,
+                                        axisWidth: axisWidth
+                                    )
+                                }
+                        }
+                    }
                 }
             }
-        }
+            .padding(.leading, 86)
     }
 
     private func laneRow(
@@ -316,6 +332,15 @@ struct TimelineLegendDescriptor: Equatable, Sendable {
 }
 
 enum TodayTimelinePresentation {
+    /// Centers a label on its time, kept inside the axis at both ends.
+    static func axisLabelLeading(
+        fraction: Double,
+        labelWidth: CGFloat,
+        axisWidth: CGFloat
+    ) -> CGFloat {
+        max(0, min(axisWidth * fraction - labelWidth / 2, axisWidth - labelWidth))
+    }
+
     static var legendDescriptors: [TimelineLegendDescriptor] {
         [
             TimelineLegendDescriptor(

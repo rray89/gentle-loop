@@ -271,15 +271,17 @@ private struct CurrentLineShape: Shape {
                 y: centerY - (rect.height * 0.15)
             )
         )
+        // The first control point continues the line from the previous
+        // curve's last one through the join, so the join has no corner.
         path.addCurve(
             to: CGPoint(x: rect.width + 8, y: centerY - (rect.height * 0.02)),
             control1: CGPoint(
                 x: rect.width * 0.68,
-                y: centerY - (rect.height * 0.13)
+                y: centerY + (rect.height * 0.15 * 0.16 / 0.18)
             ),
             control2: CGPoint(
                 x: rect.width * 0.82,
-                y: centerY + (rect.height * 0.10)
+                y: centerY - (rect.height * 0.10)
             )
         )
         return path

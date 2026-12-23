@@ -247,7 +247,6 @@ struct LocalDiagnosticsStore {
                 entry.dayBucket,
                 entry.category.rawValue,
                 entry.reason.rawValue,
-                entry.storeKitError?.rawValue ?? "",
                 entry.durationBucket?.rawValue ?? "",
                 entry.displayTopology?.rawValue ?? "",
                 entry.protectionConfidence?.rawValue ?? "",
@@ -257,7 +256,7 @@ struct LocalDiagnosticsStore {
             [
                 "Gentle Loop support diagnostics",
                 "Local only. Previewed and saved only by the user.",
-                "day_utc,category,reason,storekit_error,duration_bucket,display_topology,protection_confidence",
+                "day_utc,category,reason,duration_bucket,display_topology,protection_confidence",
             ] + rows
         ).joined(separator: "\n") + "\n"
     }

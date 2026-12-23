@@ -445,6 +445,9 @@ struct GentleLoopApp: App {
                 : 1_080,
             height: fixtureHost == .popover ? 440 : 760
         )
+        // Outside UI tests this window is empty, so the Window menu must
+        // not offer it.
+        .commandsRemoved()
         .windowResizability(.contentSize)
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(
