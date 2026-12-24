@@ -23,12 +23,17 @@ enum M3RetentionPayloadInspection {
             encoder.dateEncodingStrategy = .millisecondsSince1970
         }
         let value = try decoder.decode(type, from: bytes)
-        try strictFields(bytes, encoded: encoder.encode(value), session: type == SessionSnapshot.self)
+        // The same bytes passed the token inspection above.
+        try compareFields(bytes, encoded: encoder.encode(value), session: type == SessionSnapshot.self)
         return value
     }
 
     static func strictFields(_ original: Data, encoded: Data, session: Bool = false) throws {
         try inspectOriginalTokens(original)
+        try compareFields(original, encoded: encoded, session: session)
+    }
+
+    private static func compareFields(_ original: Data, encoded: Data, session: Bool) throws {
         let source = try normalized(JSONSerialization.jsonObject(with: original, options: [.fragmentsAllowed]), session: session)
         let target = try normalized(JSONSerialization.jsonObject(with: encoded, options: [.fragmentsAllowed]), session: session)
         guard exactlyCovered(source, by: target) else { throw Failure.unsupported }
@@ -57,7 +62,11 @@ enum M3RetentionPayloadInspection {
 
     static func inspectOriginalTokens(_ bytes: Data) throws {
         guard bytes.count <= maximumBytes else { throw Failure.unsupported }
-        var keys = JSONKeys(bytes: Array(bytes)); try keys.inspect()
+        try bytes.withUnsafeBytes { raw in
+            guard let start = raw.baseAddress else { throw Failure.unsupported }
+            var keys = JSONKeys(bytes: start, count: raw.count)
+            try keys.inspect()
+        }
     }
 
     private static func exactlyCovered(_ source: Any, by target: Any) -> Bool {
@@ -86,8 +95,7 @@ enum M3RetentionPayloadInspection {
                 // Dictionary-based decoders discard duplicate keys before a
                 // round-trip check can see their hidden payload. Inspect the
                 // original tokens first; escaped-equivalent keys count too.
-                var keys = JSONKeys(bytes: Array(bytes))
-                try keys.inspect()
+                try inspectOriginalTokens(bytes)
             }
             switch role {
             case .configuration:
@@ -201,29 +209,38 @@ enum M3RetentionPayloadInspection {
     /// Only proves object-key uniqueness, not JSON/schema validity. Typed
     /// decoders and checkFields still validate the original bytes afterward.
     /// A bounded nesting depth also keeps adversarial inputs conservative.
+    /// Every journal read scans every payload here, so it reads the bytes in
+    /// place and allocates only for object keys.
     private struct JSONKeys {
-        let bytes: [UInt8]
+        /// Valid for `count` bytes; every read is behind an offset check.
+        let bytes: UnsafeRawPointer
+        let count: Int
         var offset = 0
+
+        init(bytes: UnsafeRawPointer, count: Int) {
+            self.bytes = bytes
+            self.count = count
+        }
+
+        private func byte(_ index: Int) -> UInt8 { bytes.load(fromByteOffset: index, as: UInt8.self) }
 
         mutating func inspect() throws {
             try value(depth: 0); whitespace()
-            guard offset == bytes.count else { throw Failure.unsupported }
+            guard offset == count else { throw Failure.unsupported }
         }
 
         private mutating func value(depth: Int) throws {
             guard depth <= 128 else { throw Failure.unsupported }
             whitespace()
-            guard offset < bytes.count else { throw Failure.unsupported }
-            switch bytes[offset] {
+            guard offset < count else { throw Failure.unsupported }
+            switch byte(offset) {
             case 123: // {
                 offset += 1; whitespace()
                 if consume(125) { return }
                 var seen = Set<String>()
                 while true {
                     whitespace()
-                    let token = try stringToken()
-                    guard let key = try JSONSerialization.jsonObject(with: token, options: [.fragmentsAllowed]) as? String,
-                          seen.insert(key).inserted else { throw Failure.unsupported }
+                    guard try seen.insert(key()).inserted else { throw Failure.unsupported }
                     whitespace(); guard consume(58) else { throw Failure.unsupported }
                     try value(depth: depth + 1); whitespace()
                     if consume(125) { return }
@@ -241,31 +258,63 @@ enum M3RetentionPayloadInspection {
                 _ = try stringToken()
             default:
                 let start = offset
-                while offset < bytes.count, ![9, 10, 13, 32, 44, 93, 125].contains(bytes[offset]) { offset += 1 }
+                scan: while offset < count {
+                    switch byte(offset) {
+                    case 9, 10, 13, 32, 44, 93, 125: break scan
+                    default: offset += 1
+                    }
+                }
                 guard offset > start else { throw Failure.unsupported }
             }
         }
 
-        private mutating func stringToken() throws -> Data {
+        /// Escaped-equivalent keys must compare equal, so a key with an escape,
+        /// or any byte outside printable ASCII, goes through the JSON parser.
+        /// Any other key is exactly its own bytes.
+        private mutating func key() throws -> String {
             let start = offset
+            let literal = try stringToken()
+            if literal {
+                return String(decoding: UnsafeRawBufferPointer(start: bytes + start + 1, count: offset - start - 2),
+                              as: UTF8.self)
+            }
+            let token = Data(bytes: bytes + start, count: offset - start)
+            guard let key = try JSONSerialization.jsonObject(with: token, options: [.fragmentsAllowed]) as? String else {
+                throw Failure.unsupported
+            }
+            return key
+        }
+
+        /// Moves past one string. True if it holds only printable ASCII and no
+        /// escape.
+        private mutating func stringToken() throws -> Bool {
             guard consume(34) else { throw Failure.unsupported }
-            while offset < bytes.count {
-                let byte = bytes[offset]; offset += 1
-                if byte == 34 { return Data(bytes[start..<offset]) }
-                if byte == 92 {
-                    guard offset < bytes.count else { throw Failure.unsupported }
+            var literal = true
+            while offset < count {
+                let next = byte(offset); offset += 1
+                if next == 34 { return literal }
+                if next == 92 {
+                    guard offset < count else { throw Failure.unsupported }
                     offset += 1 // Escaped quotes/backslashes are not structure.
+                    literal = false
+                } else if next < 32 || next > 126 {
+                    literal = false
                 }
             }
             throw Failure.unsupported
         }
 
         private mutating func whitespace() {
-            while offset < bytes.count, [9, 10, 13, 32].contains(bytes[offset]) { offset += 1 }
+            while offset < count {
+                switch byte(offset) {
+                case 9, 10, 13, 32: offset += 1
+                default: return
+                }
+            }
         }
 
-        private mutating func consume(_ byte: UInt8) -> Bool {
-            guard offset < bytes.count, bytes[offset] == byte else { return false }
+        private mutating func consume(_ expected: UInt8) -> Bool {
+            guard offset < count, byte(offset) == expected else { return false }
             offset += 1; return true
         }
     }
