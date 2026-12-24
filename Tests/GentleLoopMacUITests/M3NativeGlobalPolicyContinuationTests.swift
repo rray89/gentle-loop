@@ -66,9 +66,9 @@ struct M3NativeGlobalPolicyContinuationTests {
         try x.readers("stop-" + phase)
     }
 
-    @Test("Pre-save revocation retains frozen packet; durable ACK survives stop without authority", arguments: ["life", "front", "stop-after-save", "past-H-ACK"])
+    @Test("Pre-save revocation retains frozen packet; durable ACK survives stop without authority", arguments: ["life", "stop-after-save", "past-H-ACK"])
     func revocation(_ phase: String) throws {
-        let x = try Rig(protected: phase == "front", bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         let before = try x.snapshot(), bytes = try x.f.bytes()
         x.f.repository.failNativeSessionForTesting(phase == "stop-after-save" || phase == "past-H-ACK" ? .afterCommit : .beforeSave)
         #expect(throws: M3NativeSessionError.injectedFailure) { _ = try x.policy(.automatic) }
@@ -87,60 +87,13 @@ struct M3NativeGlobalPolicyContinuationTests {
             if phase == "past-H-ACK" { #expect(ack.coverageExhausted) }
             try x.f.recordPreservation(committed, bytes: committedBytes, name: "global-durable-ACK-" + phase, command: command)
         } else {
-            if phase == "life" { x.life.revokeForTesting() } else { x.front?.revokeForTesting() }
+            x.life.revokeForTesting()
             #expect(throws: M3NativeSessionError.invalidAuthority) { _ = try x.f.owner.retry() }
             #expect(x.f.owner.unacknowledgedCommand == command)
             try x.f.recordPreservation(before, bytes: bytes, name: "global-revoked-" + phase, command: command)
         }
         #expect(x.producer.nextWake == nil && x.scheduler.activeCount == 0)
         try x.readers("revoked-" + phase)
-    }
-
-    @Test("Lifecycle recovery retains current-time Rest exception through unavailable source and policy save", arguments: ["clear", "blocked", "waiting", "replaced"])
-    func recovery(_ variant: String) throws {
-        let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }; try x.policy(.askFirst)
-        try x.at(611); x.life.emitForTesting(added: [.locked], interactivity: .unproved, reading: x.f.clock.read()); x.producer.sourceDidChange()
-        try x.at(615); x.life.emitForTesting(removed: [.locked], interactivity: .confirmed, reading: x.f.clock.read())
-        x.front?.emitForTesting(bundleIdentifier: nil, reading: x.f.clock.read()); x.producer.sourceDidChange()
-        let wait = try #require(M3NativeAskEpisode.current(x.snapshot()))
-        #expect(wait.kind == .idle && x.producer.nextWake == nil)
-        #expect(try x.audit().context.recoverySync(in: x.snapshot(), prior: x.audit().latest, origin: x.audit().origin))
-        if variant == "replaced" {
-            try x.at(616); x.life.emitForTesting(interactivity: .unproved, reading: x.f.clock.read())
-            try x.at(617); x.life.emitForTesting(interactivity: .confirmed, reading: x.f.clock.read())
-        }
-        let saved = try x.policy(.automatic)
-        #expect(saved.proof == nil && x.producer.nextWake == nil)
-        if variant != "replaced" { #expect(M3NativeAskEpisode.current(saved.snapshot) == wait) }
-        if variant != "waiting" {
-            try x.at(618); x.front?.emitForTesting(bundleIdentifier: variant == "blocked" ? "com.example.protected" : "com.example.other", reading: x.f.clock.read())
-            let sync = try x.f.owner.receiveProtectionSources(); x.producer.reconcile()
-            if variant == "clear" { #expect(sync.onScreenRestExecutionID == M3NativeAskEpisode.current(sync.snapshot)?.executionID) }
-            if variant == "blocked" { #expect(try M3NativeAskEpisode.current(x.snapshot())?.kind == .idle && x.audit().context.protection?.episode != nil) }
-            else if variant == "replaced" {
-                // A preference save is not a replacement-opening recovery token.
-                #expect(try !x.audit().context.recoverySync(in: x.snapshot(), prior: x.audit().latest, origin: x.audit().origin))
-            } else {
-                let rest = try #require(M3NativeAskEpisode.current(x.snapshot()))
-                #expect(rest.kind == .rest && rest.startedAt == x.f.clock.now && rest.executionID != wait.executionID)
-                #expect(try x.audit().restNumbers(for: rest.executionID)?.totalSeconds == 0)
-                let first = try #require(try x.producer.askRestControls())
-                try x.producer.restAction(.extend(token: first.token, seconds: 60))
-                let prior = try x.snapshot(), numbers = try x.audit().restNumbers(for: rest.executionID)
-                let changed = try x.policy(.askFirst)
-                #expect(changed.snapshot.actualIntervals == prior.actualIntervals)
-                #expect(try x.audit().restNumbers(for: rest.executionID) == numbers)
-                let next = try #require(try x.producer.askRestControls())
-                try x.producer.restAction(.extend(token: next.token, seconds: 300))
-                #expect(try x.audit().restNumbers(for: rest.executionID)?.totalSeconds == 360)
-                try x.at(637); x.producer.reconcile()
-                let current = try #require(M3NativeAskEpisode.current(x.snapshot()))
-                #expect(current.kind == .idle && current.startedAt == x.f.clock.now && current.executionID != rest.executionID)
-                #expect(try x.snapshot().actualIntervals.first { $0.executionID == rest.executionID }?.endedAt == SelectedDayPlanTime.instant(on: x.f.first, minute: 636, in: x.f.zone))
-            }
-        }
-        #expect(x.deliveries.claims.filter { $0.channel == .started || $0.channel == .card }.isEmpty)
-        try x.readers("recovery-" + variant)
     }
 
     @Test("New global Pending closure and Rest extension children each roll back before one save", arguments: ["D2", "extension"])

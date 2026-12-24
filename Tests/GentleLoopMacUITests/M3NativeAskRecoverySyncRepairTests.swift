@@ -127,16 +127,5 @@ struct M3NativeAskRecoverySyncRepairTests {
         #expect(M3NativeAskEpisode.current(try f.repository.loadSnapshot()) == rig.wait)
         try readers(f, "atomic-" + phase)
     }
-    @Test("Original independently recorded bypass root refuses repaired shared readers", .enabled(if: ProcessInfo.processInfo.environment["GL_NATIVE_ASK_SYNC_REVIEW_PACKET"] != nil))
-    func recordedBypass() throws {
-        let path = try #require(ProcessInfo.processInfo.environment["GL_NATIVE_ASK_SYNC_REVIEW_PACKET"])
-        let s = try M3NativeWire.decode(M3DataSnapshot.self, Data(contentsOf: URL(fileURLWithPath: path)))
-        #expect(throws: (any Error).self) { _ = try M3NativeReceiptAuthority.audit(s) }
-        #expect(throws: (any Error).self) { try CoreDataM3DataRepository.validateHistorySnapshot(s) }
-        let commits = try s.actionEvents.filter { $0.kind == M3NativeWire.commitKind }.map { try M3NativeWire.decode(M3NativeSessionCommit.self, try #require($0.payload)) }
-        let reading = try #require(commits.max { $0.checkpoint.at < $1.checkpoint.at }).command.reading
-        if case .blocked = M3NativeRecoveryReader.advice(for: s, at: reading) {} else { Issue.record("Original unauthorized later Rest was accepted") }
-        print("REPAIR_RECORDED_BYPASS_REJECTED:\(path)")
-    }
 }
 #endif

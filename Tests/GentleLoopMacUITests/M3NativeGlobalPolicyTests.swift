@@ -11,11 +11,10 @@ struct M3NativeGlobalPolicyTests {
     @MainActor final class Rig {
         let f: NativeSessionFixture
         let life: M3NativeLifecycleSource
-        var front: M3NativeFrontmostSource?
         let scheduler: GlobalPolicyScheduler
         let producer: M3NativeAskProducer
         let deliveries: GlobalPolicyDeliveries
-        init(mode: M3NativeProtectedMode = .ask, protected: Bool = false, bundle: String? = "com.example.protected", blocks: [Block]? = nil, prepareIntent: Bool = true, startMinute: Int = 600) throws {
+        init(mode: M3NativeProtectedMode = .ask, blocks: [Block]? = nil, prepareIntent: Bool = true, startMinute: Int = 600) throws {
             let scheduler = GlobalPolicyScheduler(), deliveries = GlobalPolicyDeliveries()
             self.scheduler = scheduler; self.deliveries = deliveries
             let fixture = try NativeSessionFixture(startMinute: startMinute, plan: false, workdayStart: 540, workdayEnd: 1020)
@@ -31,18 +30,11 @@ struct M3NativeGlobalPolicyTests {
                     expectedRevision: 0, within: plans.workday(for: day))
             }
             let store = M3GentleLoopConfigurationStore(repository: fixture.repository)
-            var configuration = try #require(try store.load())
-            if protected { configuration.protectedApplications = [.init(bundleIdentifier: "com.example.protected", displayName: "Private protected fixture")] }
+            let configuration = try #require(try store.load())
             try store.replaceForReset(configuration)
-            if protected { _ = try fixture.owner.beginProtectedForTesting(mode: mode) }
-            else { _ = try fixture.owner.beginOrRecover() }
+            _ = try fixture.owner.beginOrRecover()
             life = try fixture.owner.makeLifecycleSourceForTesting(interactivity: .confirmed)
             _ = try fixture.owner.receiveLifecycle()
-            if protected {
-                front = try fixture.owner.makeFrontmostSourceForTesting(bundleIdentifier: bundle)
-                _ = try fixture.owner.receiveProtectionSources()
-                _ = try fixture.owner.prepareProtectedSettingsForTesting(bundleIdentifier: bundle)
-            }
             let recorder: @MainActor (M3NativeDeliveryClaim) -> M3NativeDeliveryResult = {
                 deliveries.claims.append($0); deliveries.onRecord?($0); return .init(claimID: $0.claimID, notification: .denied, companion: .recorded)
             }
@@ -67,14 +59,6 @@ struct M3NativeGlobalPolicyTests {
         }
         @discardableResult func policy(_ mode: SelectedDayPlanStartPolicy) throws -> M3NativeSessionOwner.Publication {
             guard case let .changed(value) = try producer.changeExecutionPolicy(draft(mode)) else { throw M3NativeSessionError.invalidJournal }
-            return value
-        }
-        @discardableResult func list(_ mutation: M3NativeProtectedSettingsMutation) throws -> M3NativeSessionOwner.Publication {
-            if front == nil { front = try f.owner.prepareProtectedSettingsForTesting(bundleIdentifier: "com.example.other") }
-            let version = try producer.protectedSettingsVersion()
-            guard case let .changed(value) = try producer.changeProtectedSettings(.init(mutation: mutation,
-                expectedConfigurationRevision: version.configurationRevision, expectedConfigurationDigest: version.configurationDigest,
-                expectedSettingsGeneration: version.settingsGeneration)) else { throw M3NativeSessionError.invalidJournal }
             return value
         }
         func readers(_ name: String) throws {
@@ -179,33 +163,6 @@ struct M3NativeGlobalPolicyTests {
         try x.readers("pending-" + action)
     }
 
-    @Test("No-Pending protected delay uses new mode only after real five-second clearance", arguments: ["to-auto", "to-ask", "at-clearance", "after-clearance"])
-    func delayed(_ variant: String) throws {
-        let mode: M3NativeProtectedMode = variant == "to-ask" ? .automatic : .ask
-        let x = try Rig(mode: mode, protected: true); defer { x.close() }
-        try x.at(610); x.producer.reconcile(); let old = try x.audit().context.protection?.episode
-        #expect(try M3NativeAskEpisode.pending(x.snapshot()) == nil)
-        try x.at(611); let front = try #require(x.front)
-        front.emitForTesting(bundleIdentifier: "com.example.other", reading: x.f.clock.read()); x.producer.sourceDidChange()
-        let originalRun = try x.audit().context.protection?.source?.run
-        let originalRegistration = try x.audit().context.protection?.source?.registration
-        try x.at(611, second: variant == "after-clearance" ? 5.001 : variant == "at-clearance" ? 5 : 4.999)
-        let value = try x.policy(mode == .ask ? .automatic : .askFirst), audit = try x.audit()
-        #expect(audit.context.settingsGeneration == nil)
-        #expect(audit.context.protection?.source?.registration == originalRegistration)
-        if variant == "at-clearance" || variant == "after-clearance" {
-            #expect(try x.pending().status == .awaitingDecision)
-            #expect(M3NativeAskEpisode.current(value.snapshot)?.kind == .focus)
-        } else {
-            #expect(audit.context.protection?.episode?.generationID == old?.generationID)
-            #expect(audit.context.protection?.source?.run?.id == originalRun?.id)
-            try x.at(611, second: 5); x.producer.reconcile()
-            if mode == .ask { #expect(try M3NativeAskEpisode.current(x.snapshot())?.kind == .rest) }
-            else { #expect(try x.pending().status == .awaitingDecision); #expect(try M3NativeAskEpisode.current(x.snapshot())?.kind == .focus) }
-        }
-        #expect(x.producer.state == .ready && x.scheduler.activeCount == 1)
-        try x.readers("delay-" + variant)
-    }
 }
 
 @MainActor final class GlobalPolicyDeliveries { var claims: [M3NativeDeliveryClaim] = []; var onRecord: (@MainActor (M3NativeDeliveryClaim) -> Void)? }

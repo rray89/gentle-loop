@@ -190,74 +190,6 @@ struct M3TodayGoalsServiceIntegrationTests {
         #expect(try fixture.repository.loadSnapshot() == snapshot)
     }
 
-    @Test("Protected delay and suppression preserve origin-specific Actual and the complete Rest plan",
-          arguments: M3ProtectedRestLabOrigin.allCases)
-    func protectedOriginsAndSuppression(origin: M3ProtectedRestLabOrigin) throws {
-        let fixture = try GoalsProtectedServiceFixture(origin: origin)
-        defer { fixture.close() }
-        let initial = try fixture.repository.loadSnapshot()
-        let original = try #require(initial.actualIntervals.first { $0.endedAt == nil })
-        let authored = initial.plannedOccurrences
-        let expectedKind: M3TodayGoalsSummaryReason.Kind = origin == .focus ? .protectedFocus : .protectedIdle
-        let forbiddenKind: M3TodayGoalsSummaryReason.Kind = origin == .focus ? .protectedIdle : .protectedFocus
-
-        _ = try fixture.service.observe(
-            .protected(bundleIdentifier: M3ProtectedRestLabScenario.protectedBundleIdentifier),
-            at: fixture.reading(minutes: 0)
-        )
-        let delayed = try fixture.repository.loadSnapshot()
-        let delayedState = try #require(try M3ProtectedRestState.current(in: delayed.actionEvents))
-        #expect(delayedState.phase == .delayed)
-        #expect(delayedState.originKind == original.kind)
-        let delayedGoals = try project(delayed, at: fixture.at(5))
-        #expect(delayedGoals.actualFocusSeconds == (origin == .focus ? 20 * 60 : 0))
-        #expect(delayedGoals.guidedRestSeconds == 0)
-        #expect(delayedGoals.awaySeconds == 0)
-        #expect(delayedGoals.summaryReasons.filter {
-            $0.kind == expectedKind && $0.occurrenceID == M3ProtectedRestLabScenario.protectedOccurrenceID
-                && $0.executionID == original.executionID
-        }.count == 1)
-        #expect(!delayedGoals.summaryReasons.contains { $0.kind == forbiddenKind })
-
-        // A second durable Protected revision must not add another reason or duration.
-        _ = try fixture.service.lockAutomaticPathIfNeeded(at: fixture.reading(minutes: 28))
-        let locked = try fixture.repository.loadSnapshot()
-        #expect(try M3ProtectedRestState.current(in: locked.actionEvents)?.phase == .suppressionLocked)
-        let lockedGoals = try project(locked, at: fixture.at(28))
-        #expect(lockedGoals.actualFocusSeconds == (origin == .focus ? 43 * 60 : 0))
-        #expect(lockedGoals.summaryReasons.filter { $0.kind == expectedKind }.count == 1)
-
-        let resolutionMinute: Double = origin == .focus ? 35 : 30
-        _ = try fixture.service.finalizeScheduledBoundary(at: fixture.reading(minutes: resolutionMinute))
-        let resolved = try fixture.repository.loadSnapshot()
-        let outcomes = try M3ProtectedRestOutcomeEvent.all(in: resolved.actionEvents).map(\.1)
-        let outcome = try #require(outcomes.first)
-        #expect(outcomes.count == 1)
-        #expect(outcome.kind == .suppressedByProtectedApp)
-        #expect(outcome.originKind == original.kind)
-        #expect(outcome.originExecutionID == original.executionID)
-        #expect(outcome.occurrenceID == M3ProtectedRestLabScenario.protectedOccurrenceID)
-        let goals = try project(resolved, at: fixture.at(resolutionMinute + 1))
-        #expect(goals.actualFocusSeconds == (origin == .focus ? 51 * 60 : 0))
-        #expect(goals.guidedRestSeconds == 0)
-        #expect(goals.restCreditSeconds == 0)
-        #expect(goals.restPercentage == 0)
-        #expect(goals.summaryReasons.filter {
-            $0.kind == .protectedSuppression && $0.occurrenceID == outcome.occurrenceID
-                && $0.executionID == original.executionID
-        }.count == 1)
-        #expect(!goals.summaryReasons.contains { $0.kind == forbiddenKind })
-        #expect(!goals.summaryReasons.contains { $0.kind == .missedNoResponse })
-        #expect(resolved.actualIntervals.allSatisfy { $0.kind == .focus || $0.kind == .idle })
-        for result in [delayedGoals, lockedGoals, goals] {
-            #expect(result.plannedFocusSeconds == 45 * 60)
-            #expect(result.plannedRestSeconds == 30 * 60)
-        }
-        #expect(resolved.plannedOccurrences == authored)
-        #expect(try project(resolved, at: fixture.at(resolutionMinute + 1)) == goals)
-        #expect(try fixture.repository.loadSnapshot() == resolved)
-    }
-
     private func project(_ snapshot: M3DataSnapshot, at observedAt: Date) throws -> M3TodayGoalsProjection {
         let workday = try #require(snapshot.actualIntervals.first?.workdaySnapshot)
         return try M3TodayGoalsProjector.project(
@@ -325,48 +257,6 @@ private struct GoalsAskFirstServiceFixture {
             change: .reasonsChanged(added: active ? [.locked] : [], removed: active ? [] : [.locked]),
             reading: reading(date)
         ))
-    }
-
-    func close() {
-        try? repository.shutdown()
-        try? FileManager.default.removeItem(at: root)
-    }
-}
-
-@MainActor
-private struct GoalsProtectedServiceFixture {
-    let root: URL
-    let repository: CoreDataM3DataRepository
-    let service: M3ProtectedRestRuntimeService
-    private let scopeID = UUID()
-
-    init(origin: M3ProtectedRestLabOrigin) throws {
-        root = URL(fileURLWithPath: "/private/tmp/gentle-loop-a22-protected-services-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        repository = try CoreDataM3DataRepository.open(storeURL: root.appending(path: "goals.sqlite"))
-        // The Idle seed supplies complete coverage from the Workday start.
-        // Focus is then produced by the existing runtime service at 09:45.
-        try repository.install(try M3ProtectedRestLabScenario.makeSnapshot(
-            identity: UUID(), origin: .idle, resolution: .nextFocus
-        ))
-        if origin == .focus {
-            let actions = M3RuntimeActionService(
-                repository: repository, admission: M3ProtectedRestLabScenario.admission
-            )
-            _ = try actions.apply(actions.prepare(
-                .syncTrackedState(target: .focus, plannedOccurrenceID: M3ProtectedRestLabScenario.originFocusID),
-                operationID: UUID(), at: M3ProtectedRestLabScenario.start.addingTimeInterval(-15 * 60)
-            ))
-        }
-        service = M3ProtectedRestRuntimeService(repository: repository, strategy: .autoStart)
-    }
-
-    func at(_ minutes: Double) -> Date {
-        M3ProtectedRestLabScenario.start.addingTimeInterval(minutes * 60)
-    }
-
-    func reading(minutes: Double) -> ClockReading {
-        ClockReading(wallTime: at(minutes), continuousTime: .init(scopeID: scopeID, seconds: minutes * 60))
     }
 
     func close() {

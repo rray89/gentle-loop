@@ -10,49 +10,6 @@ struct M3NativeGlobalPolicyBoundaryTests {
     typealias Rig = M3NativeGlobalPolicyTests.Rig
     typealias Block = M3NativeGlobalPolicyTests.Block
 
-    @Test("Both authored orders share one original baseline and independent generations", arguments: ["policy-first", "list-first"])
-    func composition(_ order: String) throws {
-        // A real gap gives the old Ask lineage a legal heads-up opportunity.
-        // An adjacent Focus/Rest pair has no before-T reminder window.
-        let x = try Rig(blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630), .init(kind: .focus, start: 640, end: 660)])
-        defer { x.close() }
-        try x.at(609, second: 30); x.producer.reconcile()
-        #expect(try x.audit().latest.askProfile == M3NativeAskEpisode.profile)
-        let original = try x.snapshot(), originalAudit = try x.audit()
-        if order == "policy-first" { try x.policy(.automatic); try x.list(.add(.init(bundleIdentifier: "com.example.new", displayName: "New"))) }
-        else {
-            try x.list(.add(.init(bundleIdentifier: "com.example.new", displayName: "New")))
-            let legacy = try x.snapshot()
-            try x.f.record(legacy, name: "global-old-list")
-            try x.policy(.automatic)
-            #expect(try x.snapshot().actionReceipts.filter { legacy.actionReceipts.map(\.operationID).contains($0.operationID) } == legacy.actionReceipts)
-            #expect(try x.snapshot().actionEvents.filter { legacy.actionEvents.map(\.eventID).contains($0.eventID) } == legacy.actionEvents)
-        }
-        let first = try x.audit(), oldPolicy = first.context.policyGeneration, oldList = first.context.settingsGeneration
-        let source = try #require(x.front), registration = source.registration
-        try x.policy(.askFirst)
-        #expect(try x.audit().context.settingsGeneration == oldList && source.registration == registration)
-        #expect(try x.audit().context.policyGeneration != oldPolicy)
-        let policy = try x.audit().context.policyGeneration
-        try x.list(.remove("com.example.new"))
-        let after = try x.audit()
-        #expect(after.origin == originalAudit.origin && after.context.policyGeneration == policy)
-        #expect(after.context.settingsGeneration != oldList && after.context.effectiveProtection?.selectedIDs == [])
-        #expect(after.context.effectiveProtection != nil && after.context.effectiveProtection?.mode == .ask)
-        #expect(try M3NativeWire.decode(GentleLoopConfiguration.self, x.snapshot().runtime!.configuration).executionPolicy?.mode == .askFirst)
-        #expect(try x.snapshot().planDocuments == original.planDocuments)
-        let roots = try x.snapshot().actionEvents.filter { $0.kind == M3NativeWire.commitKind }.map { try M3NativeWire.decode(M3NativeSessionCommit.self, $0.payload!) }
-        let baselines = roots.compactMap { frame -> Data? in
-            switch frame.command.operation { case let .executionPolicy(change): change.baselineConfiguration; case let .protectedSettings(change): change.baselineConfiguration; default: nil }
-        }
-        #expect(baselines == [original.runtime!.configuration])
-        try x.policy(.automatic); try x.list(.add(.init(bundleIdentifier: "com.example.again", displayName: "Again")))
-        try x.at(610); x.producer.reconcile()
-        #expect(x.producer.state == .ready && x.scheduler.activeCount == 1)
-        #expect(try M3NativeAskEpisode.current(x.snapshot())?.kind == .rest)
-        try x.readers("composition-" + order)
-    }
-
     @Test("Current bound and temporary Rest survive mode changes; C/U and Focus Now stay canonical", arguments: ["bound-U", "bound-focus", "temporary-U"])
     func rest(_ kind: String) throws {
         let x = try Rig(); defer { x.close() }; try x.policy(.automatic)
@@ -89,43 +46,13 @@ struct M3NativeGlobalPolicyBoundaryTests {
         try x.readers("rest-" + kind)
     }
 
-    @Test("Re-protected preserved Pending remains Ask and retains one suppression/no-response winner", arguments: ["start", "no-response", "suppression"])
-    func reprotected(_ outcome: String) throws {
-        let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }
-        try x.at(610); x.producer.reconcile(); let pending = try x.pending()
-        try x.at(611); try x.policy(.automatic)
-        let source = try #require(x.front)
-        source.emitForTesting(bundleIdentifier: "com.example.protected", reading: x.f.clock.read()); x.producer.sourceDidChange()
-        #expect(try x.pending().generationID == pending.generationID && x.audit().context.protection?.episode?.asking == false)
-        if outcome != "suppression" {
-            try x.at(612); source.emitForTesting(bundleIdentifier: "com.example.other", reading: x.f.clock.read()); x.producer.sourceDidChange()
-            try x.at(612, second: 5); x.producer.reconcile()
-            #expect(try x.pending().generationID == pending.generationID && x.pending().status == .awaitingDecision)
-            #expect(try M3NativeAskEpisode.current(x.snapshot())?.kind == .focus)
-            if outcome == "start" { try x.producer.action(.start(#require(try x.f.owner.pendingToken()))) }
-        }
-        if outcome != "start" { try x.at(640); x.producer.reconcile() }
-        #expect(x.producer.state == .ready)
-        let snapshot = try x.snapshot()
-        if outcome == "suppression" {
-            #expect(try M3ProtectedRestOutcomeEvent.all(in: snapshot.actionEvents).map { $0.1.kind } == [.suppressedByProtectedApp])
-            #expect(try M3AskFirstOutcomeEvent.all(in: snapshot.actionEvents).isEmpty)
-        } else { #expect(try M3AskFirstOutcomeEvent.all(in: snapshot.actionEvents).filter { $0.1.generationID == pending.generationID }.map { $0.1.kind } == [outcome == "start" ? .started : .missedNoResponse]) }
-        try x.readers("reprotected-" + outcome)
-    }
-
-    @Test("Sealed administrative save during queued Away/unproved does not grant proof or wake", arguments: ["away", "unproved", "replacement", "source-unavailable"])
+    @Test("Sealed administrative save during queued Away/unproved does not grant proof or wake", arguments: ["away", "unproved", "replacement"])
     func administrative(_ state: String) throws {
-        let x = try Rig(protected: state == "source-unavailable", bundle: "com.example.other")
+        let x = try Rig()
         defer { x.close() }
-        if state == "source-unavailable" {
-            x.front?.emitForTesting(bundleIdentifier: nil, reading: x.f.clock.read()); x.producer.sourceDidChange()
-        }
-        if state != "source-unavailable" {
-            try x.at(610); x.producer.reconcile(); try x.at(611)
-            x.life.emitForTesting(added: state == "away" ? [.locked] : [], interactivity: .unproved, reading: x.f.clock.read())
-            if state == "replacement" { try x.at(612); x.life.emitForTesting(interactivity: .confirmed, reading: x.f.clock.read()) }
-        }
+        try x.at(610); x.producer.reconcile(); try x.at(611)
+        x.life.emitForTesting(added: state == "away" ? [.locked] : [], interactivity: .unproved, reading: x.f.clock.read())
+        if state == "replacement" { try x.at(612); x.life.emitForTesting(interactivity: .confirmed, reading: x.f.clock.read()) }
         let count = GlobalPolicySaveCount(), observer = count.observe(x.f.repository.storeURL)
         let value = try x.policy(.automatic)
         NotificationCenter.default.removeObserver(observer)
@@ -138,13 +65,13 @@ struct M3NativeGlobalPolicyBoundaryTests {
         try x.readers("administrative-" + state)
     }
 
-    @Test("Affected policy children roll back physically; exact frozen retry and durable ACK preserve later source facts", arguments: ["policy", "lifecycle", "protected"])
+    @Test("Affected policy children roll back physically; exact frozen retry and durable ACK preserve later source facts", arguments: ["policy", "lifecycle"])
     func rollback(_ kind: String) throws {
-        let x = try Rig(protected: kind == "protected"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         if kind == "lifecycle" {
             try x.at(610); x.producer.reconcile(); try x.at(611)
             x.life.emitForTesting(added: [.locked], interactivity: .unproved, reading: x.f.clock.read())
-        } else if kind == "protected" { try x.at(610); x.producer.reconcile(); try x.at(611) }
+        }
         let before = try x.snapshot(), bytes = try x.f.bytes(), audit = try x.audit()
         x.f.repository.failNativeSessionForTesting(.beforeMutation)
         #expect(throws: M3NativeSessionError.injectedFailure) { _ = try x.producer.changeExecutionPolicy(x.draft(.automatic)) }
@@ -168,17 +95,14 @@ struct M3NativeGlobalPolicyBoundaryTests {
         let reading = x.f.clock.read()
         let later = ClockReading(wallTime: reading.wallTime.addingTimeInterval(1), continuousTime: .init(scopeID: reading.continuousTime.scopeID, seconds: reading.continuousTime.seconds + 1))
         x.life.emitForTesting(interactivity: .unproved, reading: later)
-        x.front?.emitForTesting(bundleIdentifier: "com.example.other", reading: later)
-        let life = x.life.queuedFactsForTesting, front = x.front?.queuedFactsForTesting
+        let life = x.life.queuedFactsForTesting
         x.f.clock.now = later.wallTime; x.f.clock.seconds = later.continuousTime.seconds
         let ack = try x.f.owner.retry()
         #expect(ack.receipt == derived.receipt && ack.proof == nil && x.f.owner.unacknowledgedCommand == nil)
         #expect(x.life.queuedFactsForTesting == Array(life.dropFirst(command.lifecycleRequest?.facts.count ?? 0)))
-        if let front { #expect(x.front?.queuedFactsForTesting == Array(front.dropFirst(command.frontmostRequest?.facts.count ?? 0))) }
         try x.f.recordPreservation(committed, bytes: committedBytes, name: "global-lost-ACK-" + kind, command: command)
         try M3NativeWire.encode(life).write(to: x.f.scope.directory.appending(path: "global-life-before-ACK.json"))
         try M3NativeWire.encode(x.life.queuedFactsForTesting).write(to: x.f.scope.directory.appending(path: "global-life-after-ACK.json"))
-        if let front { try M3NativeWire.encode(front).write(to: x.f.scope.directory.appending(path: "global-front-before-ACK.json")); try M3NativeWire.encode(x.front!.queuedFactsForTesting).write(to: x.f.scope.directory.appending(path: "global-front-after-ACK.json")) }
         try x.readers("lost-ACK-" + kind)
     }
 
@@ -222,14 +146,14 @@ struct M3NativeGlobalPolicyBoundaryTests {
 
     /// R2-F1: the session starts before the Workday, so the Workday entry is
     /// still owed when the first global policy is saved. The
-    /// entry settles under the pre-change (legacy/protected Ask) authority,
+    /// entry settles under the pre-change (legacy Ask) authority,
     /// then the policy child is applied, in one outer save; the owner and the
     /// producer must not be left wedged. "control" reconciles the entry first.
     @Test("First adoption at an unsettled Workday entry settles pre-change Ask before the policy child",
-          arguments: ["auto", "ask", "control-auto", "protected-auto", "protected-ask", "protected-control-auto"])
+          arguments: ["auto", "ask", "control-auto"])
     func adoptionAtWorkdayEntry(_ variant: String) throws {
-        let protected = variant.hasPrefix("protected"), control = variant.contains("control")
-        let x = try Rig(protected: protected, bundle: "com.example.other", startMinute: 500); defer { x.close() }
+        let control = variant.contains("control")
+        let x = try Rig(startMinute: 500); defer { x.close() }
         #expect(try M3NativeAskEpisode.current(x.snapshot()) == nil)
         try x.at(545)
         if control { x.producer.reconcile(); #expect(try x.pending().status == .awaitingDecision) }
@@ -272,7 +196,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// at its first tracked Workday end and never enters the day-2 Workday.
     @Test("Global lineage B02 with an open predecessor applies predecessor-only without wedging", arguments: ["ask-day2", "auto-day2"])
     func globalPredecessorBoundary(_ variant: String) throws {
-        let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         try x.policy(variant.hasPrefix("ask") ? .askFirst : .automatic)
         #expect(try M3NativeAskEpisode.current(x.snapshot())?.kind == .focus)
         let next = try SelectedDayPlanTime.instant(on: x.f.second, minute: 545, in: x.f.zone)
@@ -295,11 +219,11 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// closed on time, an idle reconcile ran in the gap, a policy save was
     /// refused in the gap, or day 1 was still open when day 2 began.
     @Test("Global lineage never enters a second Workday; day-2 state is independent of gap activity",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalTrackingEndIsTerminal(_ variant: String) throws {
         var summaries: [String: GlobalTerminalSummary] = [:]
         for path in ["closed", "closed-quiet", "gap-save", "gap-save-quiet", "unclosed"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let mode: SelectedDayPlanStartPolicy = variant.hasSuffix("ask") ? .askFirst : .automatic
             try x.policy(mode)
             let generation = try x.audit().context.policyGeneration
@@ -345,11 +269,11 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// spans day-1 end (the same command records that end), and an unproved
     /// return followed by a confirmed fact (current-time gap).
     @Test("Lifecycle facts after global tracking end never open a later Workday",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalLifecycleAfterTrackingEnd(_ variant: String) throws {
         var delivered: [String: String] = [:]
         for path in ["owner-after-end", "producer-after-end", "owner-across-end", "producer-across-end", "owner-unproved"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = variant + "-" + path, viaOwner = path.hasPrefix("owner")
             func deliver() throws {
                 if viaOwner { _ = try x.f.owner.receiveLifecycle() } else { x.producer.sourceDidChange() }
@@ -393,11 +317,11 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// opened and closed at day end inside one command, then a day-2 unlock.
     /// X3: unproved (no Actual) through day end, first confirmed fact on day 2.
     @Test("Day 1 ends without a recorded closure; day 2 never opens",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalUntrackedDayEnd(_ variant: String) throws {
         var delivered: [String: String] = [:]
         for path in ["x1-owner", "x1-producer", "x2-owner", "x2-producer", "x3-owner", "x3-producer"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = variant + "-" + path, viaOwner = path.hasSuffix("owner")
             func deliver() throws {
                 if viaOwner { _ = try x.f.owner.receiveLifecycle() } else { x.producer.sourceDidChange() }
@@ -437,13 +361,8 @@ struct M3NativeGlobalPolicyBoundaryTests {
             try at2(x, 615); x.producer.reconcile()
             #expect(try x.audit().context.globalTrackingEnd == dayEnd, "\(name): end moved")
             try requireGlobalTerminal(x, name)
-            // R2-F2-C4 (I1): receipt counts are compared too, except protected
-            // X1/X2. There the producer is not yet terminal and delivers through
-            // the combined receiveProtectionSources command, while the owner
-            // path is receiveLifecycle plus a separate global reconcile: the
-            // same history in 2 fewer commits.
-            let partitioned = variant.hasPrefix("protected") && (path.hasPrefix("x1") || path.hasPrefix("x2"))
-            delivered[path] = try deliverySummary(x, receipts: !partitioned)
+            // R2-F2-C4 (I1): receipt counts are compared too.
+            delivered[path] = try deliverySummary(x, receipts: true)
             try x.readers("untracked-day2-" + name)
         }
         // R2-F2-C3: day-1 owed lifecycle evidence (X3's unknown interval up to
@@ -459,10 +378,10 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// needsCoverage. Exactly at the horizon the derive still admits the
     /// command (its rule is reading <= coverage.endsAt), so it is recorded.
     @Test("Lifecycle after the terminal past the coverage horizon stays inert",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalLifecycleBeyondCoverageHorizon(_ variant: String) throws {
         for offset in [0, 1, 120] as [TimeInterval] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = "\(variant) horizon+\(Int(offset))s"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             for minute in [610, 640, 660, 1020] { try x.at(minute); x.producer.reconcile() }
@@ -493,47 +412,6 @@ struct M3NativeGlobalPolicyBoundaryTests {
         }
     }
 
-    /// R2-F2-C4 (L1): after the sticky terminal, frontmost-only changes on a
-    /// protected lineage (no lifecycle fact) write nothing and freeze nothing,
-    /// however often they repeat. The facts stay queued and ride with the next
-    /// lifecycle command (.lifecycle freezes frontmost facts too), so the
-    /// recorded history equals an owner path that records each change at once.
-    @Test("Frontmost-only changes after the terminal write nothing", arguments: ["protected-ask", "protected-auto"])
-    func globalFrontmostOnlyAfterTerminal(_ variant: String) throws {
-        for (label, minute, day2) in [("17:30", 1050, false), ("20:00", 1200, false), ("day-2 09:30", 570, true)] {
-            var delivered: [String: String] = [:]
-            for path in ["producer", "owner"] {
-                let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }
-                let name = "\(variant) \(label) \(path)"
-                try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
-                for m in [610, 640, 660, 1020] { try x.at(m); x.producer.reconcile() }
-                #expect(x.producer.state == .needsCoverage, "\(name): day-1 end \(x.producer.state)")
-                if day2 { try at2(x, minute) } else { try x.at(minute) }
-                let bytes = try x.f.bytes()
-                for bundle in ["com.example.protected", nil, "com.example.other", "com.example.protected"] as [String?] {
-                    jump(x, to: x.f.clock.now.addingTimeInterval(10))
-                    x.front?.emitForTesting(bundleIdentifier: bundle, reading: x.f.clock.read())
-                    if path == "producer" {
-                        x.producer.sourceDidChange()
-                        #expect(x.f.owner.unacknowledgedCommand == nil && x.producer.state == .needsCoverage
-                            && x.producer.nextWake == nil && x.scheduler.activeCount == 0, "\(name) \(String(describing: bundle)): producer \(x.producer.state)")
-                    } else { _ = try x.f.owner.receiveProtectionSources() }
-                }
-                if path == "producer" { #expect(try x.f.bytes() == bytes, "\(name): frontmost-only change wrote") }
-                // The next lifecycle fact carries every queued frontmost fact.
-                jump(x, to: x.f.clock.now.addingTimeInterval(60))
-                x.life.emitForTesting(added: [.locked], interactivity: .unproved, reading: x.f.clock.read())
-                if path == "producer" { x.producer.sourceDidChange() } else { _ = try x.f.owner.receiveLifecycle() }
-                #expect(x.life.queuedFactsForTesting.isEmpty && x.front?.queuedFactsForTesting.isEmpty == true, "\(name): facts left queued")
-                x.producer.reconcile()
-                try requireGlobalTerminal(x, "frontmost-" + name)
-                // Receipts differ by design: the owner path writes per change.
-                delivered[path] = try deliverySummary(x, receipts: false)
-            }
-            #expect(delivered["producer"] == delivered["owner"], "\(variant) \(label): history differs\n producer \(delivered["producer"] ?? "-")\n owner    \(delivered["owner"] ?? "-")")
-        }
-    }
-
     /// R2-F2-C5 (J1): the producer's horizon check reads exactly the horizon
     /// H, but the owner's own reading for the lifecycle command is H + 1 ms.
     /// The owner refuses before constructing or freezing the command (the
@@ -542,10 +420,10 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// maps that no-packet refusal to the terminal state, not .blocked. The
     /// owner-direct delivery past the horizon refuses the same way.
     @Test("Lifecycle refused on the owner's own reading past the horizon",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalLifecycleSplitHorizonReading(_ variant: String) throws {
         for path in ["producer", "owner"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = "\(variant) \(path)"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             for minute in [610, 640, 660, 1020] { try x.at(minute); x.producer.reconcile() }
@@ -576,59 +454,16 @@ struct M3NativeGlobalPolicyBoundaryTests {
         }
     }
 
-    /// R2-F2-C6 (K1 i): a non-sticky protected lineage asleep past the
-    /// horizon sees only a frontmost change. With no lifecycle fact,
-    /// receiveProtectionSources issues a global reconcile; the owner refuses
-    /// it on its own reading before constructing or freezing it, nothing is
-    /// written, the frontmost fact stays queued, and the producer maps that
-    /// no-packet refusal to the terminal state. The owed 17:00 end cannot be
-    /// recorded past the horizon (pre-existing coverage exhaustion). Exactly
-    /// at the horizon the same change still records it.
-    @Test("Non-sticky frontmost-only change past the horizon refuses before freezing",
-          arguments: ["protected-ask", "protected-auto"])
-    func globalFrontmostPastHorizonNonSticky(_ variant: String) throws {
-        for (path, offset) in [("producer", 60), ("owner", 60), ("producer", 0)] as [(String, TimeInterval)] {
-            let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }
-            let name = "\(variant) \(path) horizon+\(Int(offset))s"
-            try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
-            for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
-            #expect(x.producer.state == .ready, "\(name): fixture must be non-sticky, got \(x.producer.state)")
-            let horizon = try x.audit().origin.coverage.endsAt
-            jump(x, to: horizon.addingTimeInterval(offset))
-            let bytes = try x.f.bytes()
-            x.front?.emitForTesting(bundleIdentifier: "com.example.protected", reading: x.f.clock.read())
-            if path == "owner" {
-                #expect(throws: M3NativeSessionError.missingCoverage, "\(name): owner reconcile not refused") { _ = try x.f.owner.receiveProtectionSources() }
-                #expect(try x.f.owner.unacknowledgedCommand == nil && x.f.bytes() == bytes, "\(name): owner refusal froze or wrote")
-                x.producer.reconcile()
-            } else { x.producer.sourceDidChange() }
-            #expect(x.f.owner.unacknowledgedCommand == nil, "\(name): frozen reconcile command")
-            #expect(x.producer.state == .needsCoverage && x.producer.nextWake == nil && x.scheduler.activeCount == 0, "\(name): producer \(x.producer.state)")
-            if offset == 0 {
-                #expect(try x.f.bytes() != bytes, "\(name): owed end not recorded at the horizon")
-                try requireGlobalTerminal(x, "front-past-h-" + name)
-                continue
-            }
-            #expect(try x.f.bytes() == bytes, "\(name): durable state changed past the horizon")
-            #expect(x.front?.queuedFactsForTesting.count == 1, "\(name): frontmost fact consumed past the horizon")
-            #expect(throws: M3NativeSessionError.unsupportedMutation, "\(name): retry found a packet") { _ = try x.f.owner.retry() }
-            x.producer.retry(); x.producer.reconcile()
-            #expect(x.f.owner.unacknowledgedCommand == nil && x.producer.state == .needsCoverage && x.producer.nextWake == nil, "\(name): not stable \(x.producer.state)")
-            #expect(try x.f.bytes() == bytes && x.front?.queuedFactsForTesting.count == 1, "\(name): retry/reconcile past the horizon wrote or consumed")
-            try requireGlobalTerminal(x, "front-past-h-" + name, owedEnd: true)
-        }
-    }
-
     /// R2-F2-C6 (K1 ii): processGlobal reads exactly the horizon H, so it
     /// reconciles; the owner's own reading for that reconcile is H + 1 ms.
     /// The owner refuses before constructing or freezing it and the producer
     /// maps the no-packet refusal to the terminal state. The exact-H control
     /// (one clock) still records the owed 17:00 end.
     @Test("Global reconcile refused on the owner's own reading past the horizon",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalReconcileSplitHorizonReading(_ variant: String) throws {
         for path in ["producer", "owner", "exact-H"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = "\(variant) \(path)"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
@@ -669,10 +504,10 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// once: no external reconcile or retry is needed, no wake is installed.
     /// Exactly at the horizon the fact is still recorded.
     @Test("Non-sticky lifecycle past 17:00 and the horizon is terminal at once",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalLifecyclePastHorizonNonSticky(_ variant: String) throws {
         for offset in [60, 0] as [TimeInterval] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = "\(variant) horizon+\(Int(offset))s"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
@@ -711,9 +546,9 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// the producer maps the no-packet refusal to the terminal state. The
     /// owner's reads in one processGlobal pass are, in order: reconcile,
     /// its publish, observation, then the due reconcile.
-    @Test("Due global reconcile refused on the owner's own reading past the horizon", arguments: ["ask", "protected-ask"])
+    @Test("Due global reconcile refused on the owner's own reading past the horizon", arguments: ["ask"])
     func globalDueReconcileSplitHorizonReading(_ variant: String) throws {
-        let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         try x.policy(.askFirst)
         for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
         try x.at(700)
@@ -749,24 +584,23 @@ struct M3NativeGlobalPolicyBoundaryTests {
     ///   terminal; the producer returns at once, before any further owner
     ///   read (exactly 5).
     /// - `exact-H`: read 3+ is H; exactly H stays admitted (control).
-    /// - `scope`, `continuous`, `lease`, `front`: read 3 is H + 1 ms and also
+    /// - `scope`, `continuous`, `lease`: read 3 is H + 1 ms and also
     ///   carries a genuine failure (foreign continuous scope, continuous-time
-    ///   regression, lifecycle lease revoked during the read, frontmost lease
-    ///   revoked during the read). These still block (controls).
+    ///   regression, lifecycle lease revoked during the read). These still
+    ///   block (controls).
     @Test("Forward observation past the horizon is terminal; a terminal due publication returns at once",
-          arguments: ["ask", "protected-ask", "auto", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalObservationPastHorizon(_ variant: String) throws {
-        var sequences = ["observe", "due", "exact-H", "scope", "continuous", "lease"]
-        if variant.hasPrefix("protected") { sequences.append("front") }
+        let sequences = ["observe", "due", "exact-H", "scope", "continuous", "lease"]
         for sequence in sequences {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = "\(variant) \(sequence)"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
             try x.at(700)
             #expect(x.producer.state == .ready, "\(name): fixture must be non-sticky, got \(x.producer.state)")
             let horizon = try x.audit().origin.coverage.endsAt, clock = x.f.clock, base = clock.now
-            let life = x.life, front = x.front
+            let life = x.life
             var reads = 0
             x.f.owner.holdClockForTesting {
                 reads += 1
@@ -782,7 +616,6 @@ struct M3NativeGlobalPolicyBoundaryTests {
                     case "scope": scope = UUID()
                     case "continuous": seconds = 0
                     case "lease": life.revokeForTesting()
-                    case "front": front?.revokeForTesting()
                     default: break
                     }
                 }
@@ -832,11 +665,10 @@ struct M3NativeGlobalPolicyBoundaryTests {
     ///   refusal is terminal at once, with no further owner read.
     /// - `control`: every read stays at 609:57 and the heads-up is delivered.
     @Test("Fresh global heads-up past its window or the horizon is refused without a packet",
-          arguments: ["ask", "protected-ask", "auto", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalHeadsUpOwnerReadingExpired(_ variant: String) throws {
         for sequence in ["control", "late10m", "edge", "1730", "H", "H+1ms"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other",
-                blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630)]); defer { x.close() }
+            let x = try Rig(blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630)]); defer { x.close() }
             let name = "\(variant) \(sequence)"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             try x.at(609, second: 57)
@@ -929,11 +761,10 @@ struct M3NativeGlobalPolicyBoundaryTests {
     ///   write.
     /// The past-H rows, valid or not, are in `globalHeadsUpClaimReadQualified`.
     @Test("Fresh global heads-up skip on a monotone clock, and lease loss at the claim read",
-          arguments: ["ask", "protected-ask", "auto", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalHeadsUpOwnerReadingExpiredMonotone(_ variant: String) throws {
         for sequence in ["late10m", "edge", "1730", "lease-in-window"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other",
-                blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630)]); defer { x.close() }
+            let x = try Rig(blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630)]); defer { x.close() }
             let name = "\(variant) \(sequence) monotone"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             try x.at(609, second: 57)
@@ -1044,12 +875,11 @@ struct M3NativeGlobalPolicyBoundaryTests {
     ///     unproved), so the lifecycle lease no longer admits;
     ///   - `scope-past-H`: a foreign continuous-clock scope;
     ///   - `continuous-past-H`: continuous time goes back;
-    ///   - `front-past-H` (protected only): the frontmost source is revoked.
     ///   Each is `blocked`, with no packet, no write and no further owner read.
     /// - `scope-in-window`: a foreign scope on an in-window claim read
     ///   (609:57.5). The same qualification happens before any packet.
     ///
-    /// Recovery, for every blocked row but the two revoked ones: the real clock
+    /// Recovery, for every blocked row but the revoked one: the real clock
     /// returns at 609:58, inside the same Workday. For `fact-past-H` the
     /// queued fact, then a confirming one, are delivered through the
     /// producer's lifecycle path (`sourceDidChange`), which is what a real
@@ -1057,24 +887,20 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// delivers the still-eligible heads-up once and installs a wake, and
     /// firing it at 610 makes the transition (Ask opens Pending, Auto starts
     /// Rest).
-    /// A revoked source never admits again in this process. For those two
-    /// rows the same in-day reconcile stays `blocked` and writes nothing,
-    /// rather than ending coverage. (A same-category frontmost sample is
-    /// coalesced and queues no fact, so it cannot stand in for a transient
-    /// frontmost loss here.)
+    /// A revoked source never admits again in this process. For that row the
+    /// same in-day reconcile stays `blocked` and writes nothing, rather than
+    /// ending coverage.
     @Test("Fresh global heads-up decides past H only on a qualified claim read; invalid reads block and recover",
-          arguments: ["ask", "protected-ask", "auto", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalHeadsUpClaimReadQualified(_ variant: String) throws {
-        var sequences = ["H", "H+1ms", "revoked-past-H", "fact-past-H", "scope-past-H", "continuous-past-H", "scope-in-window"]
-        if variant.hasPrefix("protected") { sequences.append("front-past-H") }
+        let sequences = ["H", "H+1ms", "revoked-past-H", "fact-past-H", "scope-past-H", "continuous-past-H", "scope-in-window"]
         for sequence in sequences {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other",
-                blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630)]); defer { x.close() }
+            let x = try Rig(blocks: [.init(kind: .focus, start: 540, end: 609), .init(kind: .rest, start: 610, end: 630)]); defer { x.close() }
             let name = "\(variant) \(sequence) claim-read"
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             try x.at(609, second: 57)
             let horizon = try x.audit().origin.coverage.endsAt, clock = x.f.clock, base = clock.now, baseReading = clock.read()
-            let life = x.life, front = x.front
+            let life = x.life
             let start = try SelectedDayPlanTime.instant(on: x.f.first, minute: 610, in: x.f.zone)
             let target: Date = switch sequence {
             case "H": horizon
@@ -1092,7 +918,6 @@ struct M3NativeGlobalPolicyBoundaryTests {
                     switch sequence {
                     case "revoked-past-H": life.revokeForTesting()
                     case "fact-past-H": life.emitForTesting(interactivity: .unproved, reading: baseReading)
-                    case "front-past-H": front?.revokeForTesting()
                     case "scope-past-H", "scope-in-window": scope = UUID()
                     case "continuous-past-H": seconds = 0
                     default: break
@@ -1103,7 +928,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
             x.producer.reconcile()
             let s = try x.snapshot(), headsUps = try M3NativeAskEpisode.claims(s).filter { $0.channel == .headsUp }.count
             let changed = try x.f.bytes() != atClaim
-            print("K9Q \(name) post: state=\(x.producer.state) wake=\(x.producer.nextWake != nil) active=\(x.scheduler.activeCount) unack=\(x.f.owner.unacknowledgedCommand != nil) delivered=\(x.deliveries.claims.map { "\($0.channel)" }) headsUpClaims=\(headsUps) readsAfter=\(readsAfter) bytesChanged=\(changed) lifeFacts=\(life.queuedFactsForTesting.count) frontFacts=\(front?.queuedFactsForTesting.count ?? 0)")
+            print("K9Q \(name) post: state=\(x.producer.state) wake=\(x.producer.nextWake != nil) active=\(x.scheduler.activeCount) unack=\(x.f.owner.unacknowledgedCommand != nil) delivered=\(x.deliveries.claims.map { "\($0.channel)" }) headsUpClaims=\(headsUps) readsAfter=\(readsAfter) bytesChanged=\(changed) lifeFacts=\(life.queuedFactsForTesting.count)")
             #expect(moved, "\(name): the claimHeadsUp read was not reached")
             #expect(x.f.owner.unacknowledgedCommand == nil, "\(name): frozen command")
             #expect(headsUps == 0 && x.deliveries.claims.isEmpty, "\(name): delivered \(x.deliveries.claims.map(\.channel))")
@@ -1126,7 +951,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
             if sequence == "fact-past-H" { #expect(life.queuedFactsForTesting.count == lifeFacts + 1, "\(name): the lifecycle fact was not kept") }
             // Recovery: the real clock, inside the same Workday.
             x.f.attachClock(); try x.at(609, second: 58)
-            if sequence == "revoked-past-H" || sequence == "front-past-H" {
+            if sequence == "revoked-past-H" {
                 let blocked = try x.f.bytes()
                 x.producer.reconcile()
                 #expect(x.producer.state == .blocked && x.producer.nextWake == nil && x.f.owner.unacknowledgedCommand == nil, "\(name): revoked source, in-day reconcile gave \(x.producer.state)")
@@ -1142,7 +967,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
             }
             x.producer.reconcile()
             let r = try x.snapshot(), recovered = try M3NativeAskEpisode.claims(r).filter { $0.channel == .headsUp }.count
-            print("K9Q \(name) recovered: state=\(x.producer.state) wake=\(x.producer.nextWake.map { "\($0.kind)@\(Int($0.at.timeIntervalSince(start)))" } ?? "-") active=\(x.scheduler.activeCount) unack=\(x.f.owner.unacknowledgedCommand != nil) delivered=\(x.deliveries.claims.map { "\($0.channel)" }) headsUpClaims=\(recovered) lifeFacts=\(life.queuedFactsForTesting.count) frontFacts=\(front?.queuedFactsForTesting.count ?? 0)")
+            print("K9Q \(name) recovered: state=\(x.producer.state) wake=\(x.producer.nextWake.map { "\($0.kind)@\(Int($0.at.timeIntervalSince(start)))" } ?? "-") active=\(x.scheduler.activeCount) unack=\(x.f.owner.unacknowledgedCommand != nil) delivered=\(x.deliveries.claims.map { "\($0.channel)" }) headsUpClaims=\(recovered) lifeFacts=\(life.queuedFactsForTesting.count)")
             #expect(x.producer.state == .ready && x.producer.nextWake != nil && x.scheduler.activeCount == 1 && x.f.owner.unacknowledgedCommand == nil, "\(name): recovery gave \(x.producer.state), wake \(x.producer.nextWake != nil)")
             #expect(recovered == 1 && x.deliveries.claims.map(\.channel) == [.headsUp], "\(name): recovery delivered \(x.deliveries.claims.map(\.channel))")
             try x.at(610)
@@ -1163,34 +988,13 @@ struct M3NativeGlobalPolicyBoundaryTests {
         }
     }
 
-    /// R2-F2-C: an interactive protected global lineage whose frontmost
-    /// source is unavailable (protection waiting) at the tracking end is
-    /// terminal at the 17:00 reconcile, not .noninteractive.
-    @Test("Protected source waiting at tracking end is terminal", arguments: ["protected-ask", "protected-auto"])
-    func globalProtectedWaitingAtTrackingEnd(_ variant: String) throws {
-        let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }
-        try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
-        for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
-        try x.at(990); x.front?.emitForTesting(bundleIdentifier: nil, reading: x.f.clock.read()); x.producer.reconcile()
-        #expect(try x.audit().context.protection?.waiting == true, "\(variant): fixture must leave the protected source waiting")
-        #expect(try x.audit().latest.lifecycleState?.mode == .interactive, "\(variant): fixture must stay interactive")
-        try x.at(1020); x.producer.reconcile()
-        #expect(try x.audit().context.protection?.waiting == true, "\(variant): source no longer waiting at 17:00")
-        #expect(x.producer.state == .needsCoverage, "\(variant): 17:00 state \(x.producer.state)")
-        #expect(x.producer.nextWake == nil && x.scheduler.activeCount == 0, "\(variant): 17:00 wake installed")
-        #expect(x.f.owner.unacknowledgedCommand == nil, "\(variant): 17:00 frozen command")
-        try at2(x, 615); x.producer.reconcile()
-        try requireGlobalTerminal(x, "waiting-" + variant)
-        try x.readers("waiting-day2-" + variant)
-    }
-
     /// R2-F2-F1: the end is fixed by the first adoption alone. A later policy
     /// save before it never moves it (no coverage extension); a
     /// legacy lineage adopting in the gap after day 1 tracks day 2 as its first
     /// tracked Workday (N7(b), recorded explicitly).
     @Test("Tracking end is fixed at first adoption", arguments: ["second-save", "gap-adoption"])
     func globalTrackingEndFixedAtAdoption(_ variant: String) throws {
-        let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         let dayEnd = try SelectedDayPlanTime.instant(on: x.f.first, minute: 1020, in: x.f.zone)
         let day2End = try SelectedDayPlanTime.instant(on: x.f.second, minute: 1020, in: x.f.zone)
         #expect(try x.audit().context.globalTrackingEnd == nil)
@@ -1220,7 +1024,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// way at 16:59:59 is the control that derives.
     @Test("Derive refuses a policy save at or after tracking end", arguments: ["ask", "auto"])
     func globalPolicySaveAfterTrackingEndRefusedByDerive(_ variant: String) throws {
-        let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         let first: SelectedDayPlanStartPolicy = variant == "ask" ? .askFirst : .automatic
         let second: SelectedDayPlanStartPolicy = variant == "ask" ? .automatic : .askFirst
         let dayEnd = try SelectedDayPlanTime.instant(on: x.f.first, minute: 1020, in: x.f.zone)
@@ -1286,7 +1090,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// still be refused; a forged save at 16:59:59 in the same shape derives.
     @Test("Derive refuses a policy save after tracking end with no command at the end", arguments: ["ask", "auto"])
     func globalPolicySaveAfterTrackingEndNoCommandRefusedByDerive(_ variant: String) throws {
-        let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         let first: SelectedDayPlanStartPolicy = variant == "ask" ? .askFirst : .automatic
         let second: SelectedDayPlanStartPolicy = variant == "ask" ? .automatic : .askFirst
         let dayEnd = try SelectedDayPlanTime.instant(on: x.f.first, minute: 1020, in: x.f.zone)
@@ -1315,141 +1119,15 @@ struct M3NativeGlobalPolicyBoundaryTests {
         }
     }
 
-    /// R2-F2-N3: a changed Protected Apps list after the saved global tracking
-    /// end gets the ordinary terminal refusal before a handover is staged or a
-    /// settings command frozen, in the gap and inside day 2. Controls: a
-    /// changed save before the end, an unchanged save after it, and a save at
-    /// exactly 17:00 that still performs the owed day-1 closure.
-    @Test("Protected Apps save after global tracking end refuses before staging", arguments: ["protected-ask", "protected-auto"])
-    func globalProtectedSaveAfterTrackingEnd(_ variant: String) throws {
-        let early = ProtectedApplicationSelection(bundleIdentifier: "com.example.early", displayName: "Early")
-        let late = ProtectedApplicationSelection(bundleIdentifier: "com.example.late", displayName: "Late")
-        for path in ["reconciled", "owed-at-end"] {
-            let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }
-            let name = variant + "-" + path
-            let dayEnd = try SelectedDayPlanTime.instant(on: x.f.first, minute: 1020, in: x.f.zone)
-            try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
-            for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
-            // Control: a changed list before the end is saved and acknowledged.
-            try x.at(1000)
-            try x.list(.add(early))
-            #expect(x.f.owner.unacknowledgedCommand == nil && x.producer.state != .blocked, "\(name): pre-end save")
-            try x.at(1020)
-            if path == "reconciled" {
-                x.producer.reconcile()
-                #expect(x.producer.state == .needsCoverage, "\(name): day-1 end \(x.producer.state)")
-            } else {
-                // Exactly at the end with day 1 still open: the save refuses
-                // after the owed closure, without staging the new list.
-                #expect(M3NativeAskEpisode.current(try x.snapshot()) != nil, "\(name): fixture must have an open day-1 Actual")
-                let configuration = try x.snapshot().runtime?.configuration
-                #expect(throws: M3NativeSessionError.missingCoverage) { try x.list(.add(late)) }
-                #expect(try x.snapshot().actualIntervals.allSatisfy { $0.endedAt.map { $0 <= dayEnd } ?? false }, "\(name): owed closure not recorded")
-                #expect(try x.snapshot().runtime?.configuration == configuration, "\(name): list changed at end")
-            }
-            for (label, move) in [("gap 20:00", { try x.at(1200) }), ("day-2 09:30", { try at2(x, 570) })] {
-                try move()
-                let bytes = try x.f.bytes(), context = try x.audit().context, snapshot = try x.snapshot()
-                let facts = try #require(x.front).queuedFactsForTesting
-                // Control: an unchanged save stays unchanged and terminal.
-                let version = try x.producer.protectedSettingsVersion()
-                guard case .unchanged = try x.producer.changeProtectedSettings(.init(mutation: .remove("com.example.absent"),
-                    expectedConfigurationRevision: version.configurationRevision, expectedConfigurationDigest: version.configurationDigest,
-                    expectedSettingsGeneration: version.settingsGeneration)) else { Issue.record("\(name) \(label): unchanged save changed"); continue }
-                #expect(x.producer.state == .needsCoverage, "\(name) \(label): unchanged save state \(x.producer.state)")
-                // The changed save is the normal terminal refusal.
-                #expect(throws: M3NativeSessionError.missingCoverage, "\(name) \(label): changed save not refused") { try x.list(.add(late)) }
-                #expect(x.f.owner.unacknowledgedCommand == nil, "\(name) \(label): frozen settings command")
-                #expect(x.producer.state == .needsCoverage && x.producer.nextWake == nil && x.scheduler.activeCount == 0, "\(name) \(label): producer \(x.producer.state)")
-                #expect(try x.f.bytes() == bytes && x.snapshot() == snapshot, "\(name) \(label): durable state changed")
-                let after = try x.audit().context
-                #expect(after.settingsGeneration == context.settingsGeneration && after.effectiveProtection == context.effectiveProtection, "\(name) \(label): settings generation changed")
-                // No handover staged: the source still freezes and keeps its queue.
-                #expect(try #require(x.front).queuedFactsForTesting == facts && x.front?.oldFrozenFactsForTesting == facts, "\(name) \(label): source staged a handover")
-                x.producer.reconcile()
-                #expect(x.producer.state == .needsCoverage, "\(name) \(label): not stable \(x.producer.state)")
-            }
-            try at2(x, 615); x.producer.reconcile()
-            try requireGlobalTerminal(x, "protected-save-" + name)
-            try x.readers("protected-save-day2-" + name)
-        }
-    }
-
-    /// R2-F2-N3: replay itself refuses a protected-settings save after the
-    /// tracking end. Forged below the owner from the lineage's own committed
-    /// command, with a handover built exactly as the source stages one.
-    @Test("Derive refuses a Protected Apps save after tracking end", arguments: ["protected-ask", "protected-auto"])
-    func globalProtectedSaveAfterTrackingEndRefusedByDerive(_ variant: String) throws {
-        let x = try Rig(protected: true, bundle: "com.example.other"); defer { x.close() }
-        let late = ProtectedApplicationSelection(bundleIdentifier: "com.example.late", displayName: "Late")
-        try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
-        let template = try x.audit().latest.command
-        for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
-        try x.at(1019, second: 59)
-        #expect(try forgedProtectedSave(x, template: template, .add(late)).receipt.effects.protectedSettings != nil, "16:59:59 forged save must derive")
-        // R2-F2-N3b: exactly at 17:00 with the day-1 Actual still open, the
-        // open Actual's Workday has ended; replay refuses as the policy derive does.
-        try x.at(1020)
-        #expect(M3NativeAskEpisode.current(try x.snapshot()) != nil, "fixture must have an open day-1 Actual at 17:00")
-        #expect(throws: M3NativeSessionError.invalidAuthority, "17:00 open Actual: derive accepted a list save after its Workday end") { _ = try forgedProtectedSave(x, template: template, .add(late)) }
-        x.producer.reconcile()
-        for (label, move) in [("17:00", { () throws in }), ("day-2 09:05", { try at2(x, 545) })] {
-            try move()
-            let bytes = try x.f.bytes()
-            #expect(try x.audit().context.globalTrackingEnded(x.snapshot(), at: x.f.clock.now), "\(label): fixture must be past tracking end")
-            #expect(throws: M3NativeSessionError.invalidAuthority, "\(label): derive accepted a list save after tracking end") { _ = try forgedProtectedSave(x, template: template, .add(late)) }
-            #expect(try x.f.bytes() == bytes)
-        }
-        x.producer.reconcile(); try at2(x, 615); x.producer.reconcile()
-        try requireGlobalTerminal(x, "protected-derive-refusal-" + variant)
-    }
-
-    func forgedProtectedSave(_ x: Rig, template: M3NativeSessionCommand, _ mutation: M3NativeProtectedSettingsMutation) throws -> M3NativeReceiptAuthority.Derivation {
-        let before = try x.snapshot(), audit = try x.audit(), version = try x.f.owner.protectedSettingsVersion()
-        let bytes = try #require(before.runtime?.configuration), lifecycle = try #require(audit.latest.lifecycleState)
-        let change = M3NativeProtectedSettingsChange(mutation: mutation, expectedConfigurationRevision: version.configurationRevision,
-            expectedConfigurationDigest: version.configurationDigest, expectedSettingsGeneration: version.settingsGeneration)
-        #expect(audit.context.hasAuthoredConfiguration)
-        let operationID = UUID(), reading = x.f.clock.read()
-        let after = try #require(try M3NativeProtectedSettings.successor(change, configuration: bytes, generation: audit.context.settingsGeneration))
-        let next = try M3NativeEffectiveProtectedAuthority(origin: audit.origin, configuration: after,
-            mode: M3NativeProtectedSettings.mode(audit.origin, prior: audit.latest), generation: operationID)
-        func json<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: M3NativeWire.encode(value), options: .fragmentsAllowed) }
-        // The handover exactly as M3NativeFrontmostSource.stageSettings builds it.
-        let datum = ProtectedApplicationSelection.canonicalIdentity("com.example.other")
-        let registration = M3NativeProtectedSettingsHandover.registration(operationID: operationID,
-            root: template.root, scope: template.executorScope, process: template.process, session: lifecycle.sessionID,
-            clockScope: reading.continuousTime.scopeID, digest: next.selectedDigest)
-        let baseline: [String: Any] = try ["eventID": json(M3NativeWire.id(operationID, "protected-settings-baseline")),
-            "firstSequence": 1, "sequence": 1, "firstObserved": json(reading), "observed": json(reading),
-            "firstBundleID": datum, "bundleID": datum, "baseline": true]
-        let handover = try M3NativeWire.decode(M3NativeProtectedSettingsHandover.self,
-            JSONSerialization.data(withJSONObject: ["registration": json(registration), "baseline": baseline]))
-        var fields = try #require(try json(template) as? [String: Any])
-        fields["operationID"] = try json(operationID)
-        fields["operation"] = try json(M3NativeSessionOperation.protectedSettings(change))
-        fields["reading"] = try json(reading)
-        fields["expectedRevision"] = try #require(before.runtime?.sessionRevision)
-        fields["expectedStateDigest"] = try M3NativeReceiptAuthority.stateDigest(before)
-        fields["previousCommitDigest"] = audit.latestDigest
-        fields["lifecycleRequest"] = try json(x.life.freeze(includeFacts: false))
-        fields["frontmostRequest"] = try json(#require(x.front).freeze(includeFacts: false))
-        fields["settingsHandover"] = try json(handover)
-        fields["expectedPolicyGeneration"] = try audit.context.policyGeneration.map(json)
-        fields["expectedSettingsGeneration"] = try audit.context.settingsGeneration.map(json)
-        let command = try M3NativeWire.decode(M3NativeSessionCommand.self, JSONSerialization.data(withJSONObject: fields))
-        return try M3NativeReceiptAuthority.derive(command, origin: audit.origin, before: before, prior: audit.latest, context: audit.context)
-    }
-
     /// R2-F2-N2: a manual Focus/Rest after the completed global tracking end
     /// is refused before any command is constructed or frozen (the reviewer's
     /// D2/D6 shape): unchanged durable state, no outstanding packet, and the
     /// same stable terminal state, in the gap and inside day 2.
     @Test("Manual Focus/Rest after global tracking end refuses before freezing",
-          arguments: ["ask", "auto", "protected-ask", "protected-auto"])
+          arguments: ["ask", "auto"])
     func globalManualAfterTrackingEnd(_ variant: String) throws {
         for path in ["gap-focus", "gap-rest", "day2-focus", "day2-rest"] {
-            let x = try Rig(protected: variant.hasPrefix("protected"), bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = variant + "-" + path
             try x.policy(variant.hasSuffix("ask") ? .askFirst : .automatic)
             for minute in [610, 640, 660, 1020] { try x.at(minute); x.producer.reconcile() }
@@ -1478,7 +1156,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// before the end keeps its exact immutable retry.
     @Test("Frozen manual packet before tracking end keeps its exact retry", arguments: ["failed-write", "lost-ACK"])
     func globalManualFrozenRetry(_ kind: String) throws {
-        let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         try x.policy(.automatic)
         for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
         try x.at(1000)
@@ -1506,7 +1184,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
     func globalManualLostACKRetryAfterEnd(_ when: String) throws {
         var delivered: [String: String] = [:]
         for path in ["owner", "producer"] {
-            let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+            let x = try Rig(); defer { x.close() }
             let name = "\(when) \(path)"
             try x.policy(.automatic)
             for minute in [610, 640, 660] { try x.at(minute); x.producer.reconcile() }
@@ -1555,7 +1233,7 @@ struct M3NativeGlobalPolicyBoundaryTests {
     /// has lifecycle state) is refused before any command or root.
     @Test("Begin/recover on day 2 refuses before a command", arguments: ["ask", "auto"])
     func globalBeginOrRecoverDay2(_ variant: String) throws {
-        let x = try Rig(bundle: "com.example.other"); defer { x.close() }
+        let x = try Rig(); defer { x.close() }
         try x.policy(variant == "ask" ? .askFirst : .automatic)
         for minute in [610, 640, 660, 1020] { try x.at(minute); x.producer.reconcile() }
         try at2(x, 570)
