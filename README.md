@@ -66,9 +66,10 @@ swift test --no-parallel
 ```
 
 The suite runs serially because some tests coordinate background work against a
-short deadline. [CI](.github/workflows/ci.yml) runs the full suite on a macOS 26
-runner, compiles every test target against the Release build, and checks that
-no Debug-only fixture reaches the Release app. Details are in
+short deadline. [CI](.github/workflows/ci.yml) splits the full suite over four
+macOS 26 runners, checks that every test ran exactly once, compiles every test
+target against the Release build, and checks that no Debug-only fixture reaches
+the Release app. Details are in
 [Tests/README.md](Tests/README.md).
 
 ## How the code is organised

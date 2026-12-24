@@ -18,6 +18,19 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 `-enable-testing` permits `@testable` imports; it does not define `DEBUG` or
 restore fixture overrides to the Release product.
 
+## How CI splits the suite
+
+CI runs the same Debug tests on four machines at once, serially on each.
+`script/ci/test_shards.py` takes the test list from the build, gives every test
+to exactly one machine, and at the end compares the results with the full list:
+a test that is missing, ran twice or failed fails the run. A new test needs no
+registration. `script/ci/test_weights.json` holds seconds per test and only
+balances the machines; refresh it from the `shard-*` results of a run when one
+machine takes much longer than the others.
+
+A push to `main` skips the tests when a pull request of this repository passed
+on exactly the same files in the last 7 days.
+
 ## Fixture boundaries
 
 Keep configuration-independent behavior in both builds.
