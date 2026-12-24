@@ -52,7 +52,7 @@ final class ScheduleProductionViewTests: XCTestCase {
         // The canvas starts around y=195. 432 maps into the centre of its
         // first 15-minute slot, not the 24-point grid separator at y=420.
         sendPointerClick(to: window, at: NSPoint(x: 580, y: 432))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(0.2) { showsDraftEditor(in: host) }
         let after = try bitmap(for: host)
 
         XCTAssertGreaterThan(
@@ -112,7 +112,7 @@ final class ScheduleProductionViewTests: XCTestCase {
         hosted.window.makeKeyAndOrderFront(nil)
 
         sendPointerClick(to: hosted.window, at: NSPoint(x: 100, y: 456))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(0.2) { showsDraftEditor(in: hosted.host) }
         XCTAssertTrue(
             controlDescriptions(in: hosted.host).contains("button: Choose type"),
             "The production canvas must open a new untyped Draft before exercising Return."
@@ -152,7 +152,7 @@ final class ScheduleProductionViewTests: XCTestCase {
         )
 
         sendKey("\u{1b}", keyCode: 53, to: hosted.window)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(0.2) { !showsDraftEditor(in: hosted.host) }
         let afterCancel = try bitmap(for: hosted.host)
         XCTAssertLessThan(
             differingPixels(
@@ -268,7 +268,7 @@ final class ScheduleProductionViewTests: XCTestCase {
         // This click opens an actual production Draft inspector, whose control
         // tree must omit deferred reminder/runtime controls.
         sendPointerClick(to: hosted.window, at: NSPoint(x: 580, y: 432))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        settle(0.5) { showsDraftEditor(in: hosted.host) }
         let controls = controlDescriptions(in: hosted.host)
 
         XCTAssertTrue(controls.contains("button: Choose type"))
@@ -417,14 +417,14 @@ final class ScheduleProductionViewTests: XCTestCase {
         // In this 1,512-point host these are Friday then Thursday. This
         // deliberately drives the real canvas rather than reaching into state.
         sendPointerClick(to: hosted.window, at: NSPoint(x: 580, y: 432))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        settle(0.15) { showsDraftEditor(in: hosted.host) }
 
         let typePicker = try XCTUnwrap(
             firstPopupButton(in: hosted.host),
             "Expected Type picker after production canvas click. Controls: \(controlDescriptions(in: hosted.host))"
         )
         typePicker.menu?.performActionForItem(at: 1)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        settle(0.15) { !showsDraftEditor(in: hosted.host) }
 
         sendPointerClick(to: hosted.window, at: NSPoint(x: 460, y: 432))
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
@@ -447,7 +447,7 @@ final class ScheduleProductionViewTests: XCTestCase {
         // click, so this is the point at which it would have written Friday's
         // draft into Thursday's persisted document.
         sendKey("\r", keyCode: 36, to: hosted.window)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(0.2) { (try? planService.load(for: friday).blocks.isEmpty) == false }
 
         let fridayAfter = try planService.load(for: friday)
         XCTAssertEqual(
@@ -476,7 +476,11 @@ final class ScheduleProductionViewTests: XCTestCase {
         scrollWeeklyCanvas(to: 9 * 60, in: hosted.host)
 
         sendPointerClick(to: hosted.window, at: NSPoint(x: 580, y: 432))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        settle(0.5) {
+            firstPopupButton(in: hosted.host).map {
+                firstResponder(of: hosted.window, isWithin: $0)
+            } ?? false
+        }
 
         let typePicker = try XCTUnwrap(firstPopupButton(in: hosted.host))
         XCTAssertTrue(
@@ -774,6 +778,21 @@ final class ScheduleProductionViewTests: XCTestCase {
         editor.selectAll(nil)
         editor.insertText(replacement, replacementRange: editor.selectedRange())
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    /// Runs the main loop for the given time, then, on a machine too busy to
+    /// finish the update in it, until the condition holds or ten seconds pass.
+    /// The caller still asserts the result.
+    private func settle(_ seconds: TimeInterval, until condition: () -> Bool) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        let limit = Date().addingTimeInterval(10)
+        while !condition(), Date() < limit {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    private func showsDraftEditor(in host: NSView) -> Bool {
+        controlDescriptions(in: host).contains("button: Choose type")
     }
 
     private func firstResponder(of window: NSWindow, isWithin view: NSView) -> Bool {
