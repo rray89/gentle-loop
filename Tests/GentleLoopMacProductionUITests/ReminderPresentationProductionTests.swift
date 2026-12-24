@@ -56,7 +56,9 @@ final class ReminderPresentationProductionTests: XCTestCase {
         defer { presentation.stop() }
         let readsAfterStart = pointerReadCount
 
-        let deadline = Date(timeIntervalSinceNow: 0.15)
+        // The loop ends at the first timer refresh. The limit only bounds a
+        // failure, and leaves room for a CI machine that stalls for seconds.
+        let deadline = Date(timeIntervalSinceNow: 10)
         while Date() < deadline, pointerReadCount == readsAfterStart {
             RunLoop.main.run(mode: .eventTracking, before: deadline)
         }
