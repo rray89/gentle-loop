@@ -635,80 +635,10 @@ public struct GentleLoopSettingsView: View {
     }
     #endif
 
+    // Three steps, because one chain of all these modifiers takes the compiler
+    // ten seconds to type-check.
     public var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(
-                    width: GentleLoopSettingsLayout.sidebarWidth
-                )
-
-            Divider()
-
-            detailArea
-        }
-        .frame(
-            minWidth: GentleLoopSettingsWindowMetrics
-                .minimumContentSize.width,
-            idealWidth: GentleLoopSettingsWindowMetrics
-                .defaultContentSize.width,
-            minHeight: GentleLoopSettingsWindowMetrics
-                .minimumContentSize.height,
-            idealHeight: GentleLoopSettingsWindowMetrics
-                .defaultContentSize.height
-        )
-        .onChange(of: store.configuration) { oldValue, newValue in
-            guard oldValue != newValue else {
-                return
-            }
-            let preserveEdits = hasUnsavedSettingsChanges
-            let rebased = autosave.rebasingSettingsDraft(
-                draft,
-                from: baseConfiguration,
-                onto: newValue
-            )
-            baseConfiguration = newValue
-            draft = rebased
-            if !preserveEdits {
-                autosave.clearSettledStatus()
-            }
-        }
-        .onChange(of: draft.workdays) { _, _ in
-            scheduleDraftPersistence(domain: .workdays)
-        }
-        .onChange(of: draft.cadence) { _, _ in
-            scheduleDraftPersistence(domain: .cadence)
-        }
-        .onChange(of: draft.appearance) { _, _ in
-            scheduleDraftPersistence(domain: .appearance)
-        }
-        .onChange(of: draft.iconPalette) { _, _ in
-            scheduleDraftPersistence(domain: .appearance)
-        }
-        .onChange(of: draft.breakExperience) { _, _ in
-            scheduleDraftPersistence(domain: .breakExperience)
-        }
-        .onChange(of: draft.protectedApplications) { _, _ in
-            scheduleDraftPersistence(domain: .protectedApplications)
-        }
-        .onChange(of: draft.interruptionProtection) { _, _ in
-            scheduleDraftPersistence(domain: .interruptionProtection)
-        }
-        .onChange(of: draft.defaultStartPolicy) { _, _ in
-            scheduleDraftPersistence(domain: .executionPolicy)
-        }
-        .onChange(of: selection) { _, _ in
-            autosave.suppressSettledFeedback()
-            detailScrollPosition.scrollTo(y: 0)
-        }
-        .onKeyPress(keys: [.pageUp, .pageDown]) { keyPress in
-            scrollDetailPage(for: keyPress.key)
-        }
-        .onAppear {
-            launchAtLoginEnabled = store.launchAtLoginEnabled
-        }
-        .onDisappear {
-            autosave.flush()
-        }
+        observedLayout
         .sheet(
             isPresented: $showsSupportPreview,
             onDismiss: prepareSupportExportAfterPreview
@@ -765,6 +695,86 @@ public struct GentleLoopSettingsView: View {
             Button(L10n.string("common.ok"), role: .cancel) {}
         } message: {
             Text(L10n.string("settings.reset.recovery.message"))
+        }
+    }
+
+    private var layout: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(
+                    width: GentleLoopSettingsLayout.sidebarWidth
+                )
+
+            Divider()
+
+            detailArea
+        }
+        .frame(
+            minWidth: GentleLoopSettingsWindowMetrics
+                .minimumContentSize.width,
+            idealWidth: GentleLoopSettingsWindowMetrics
+                .defaultContentSize.width,
+            minHeight: GentleLoopSettingsWindowMetrics
+                .minimumContentSize.height,
+            idealHeight: GentleLoopSettingsWindowMetrics
+                .defaultContentSize.height
+        )
+    }
+
+    private var observedLayout: some View {
+        layout
+        .onChange(of: store.configuration) { oldValue, newValue in
+            guard oldValue != newValue else {
+                return
+            }
+            let preserveEdits = hasUnsavedSettingsChanges
+            let rebased = autosave.rebasingSettingsDraft(
+                draft,
+                from: baseConfiguration,
+                onto: newValue
+            )
+            baseConfiguration = newValue
+            draft = rebased
+            if !preserveEdits {
+                autosave.clearSettledStatus()
+            }
+        }
+        .onChange(of: draft.workdays) { _, _ in
+            scheduleDraftPersistence(domain: .workdays)
+        }
+        .onChange(of: draft.cadence) { _, _ in
+            scheduleDraftPersistence(domain: .cadence)
+        }
+        .onChange(of: draft.appearance) { _, _ in
+            scheduleDraftPersistence(domain: .appearance)
+        }
+        .onChange(of: draft.iconPalette) { _, _ in
+            scheduleDraftPersistence(domain: .appearance)
+        }
+        .onChange(of: draft.breakExperience) { _, _ in
+            scheduleDraftPersistence(domain: .breakExperience)
+        }
+        .onChange(of: draft.protectedApplications) { _, _ in
+            scheduleDraftPersistence(domain: .protectedApplications)
+        }
+        .onChange(of: draft.interruptionProtection) { _, _ in
+            scheduleDraftPersistence(domain: .interruptionProtection)
+        }
+        .onChange(of: draft.defaultStartPolicy) { _, _ in
+            scheduleDraftPersistence(domain: .executionPolicy)
+        }
+        .onChange(of: selection) { _, _ in
+            autosave.suppressSettledFeedback()
+            detailScrollPosition.scrollTo(y: 0)
+        }
+        .onKeyPress(keys: [.pageUp, .pageDown]) { keyPress in
+            scrollDetailPage(for: keyPress.key)
+        }
+        .onAppear {
+            launchAtLoginEnabled = store.launchAtLoginEnabled
+        }
+        .onDisappear {
+            autosave.flush()
         }
     }
 

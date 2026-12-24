@@ -493,74 +493,76 @@ struct SelectedDayPlanEditorStateTests {
 
     @Test("Full-day Weekly timeline separates editable and read-only time")
     func fullDayTimelineAvailabilityMatchesWorkdayAndPastTime() {
+        // Typed minutes: sums of literals inside #expect are slow to type-check.
+        func m(_ hour: Int, _ minute: Int) -> Int { hour * 60 + minute }
         let workday = SelectedDayPlanWorkday(
-            isEnabled: true, startMinute: 9 * 60 + 7, endMinute: 19 * 60 + 53
+            isEnabled: true, startMinute: m(9, 7), endMinute: m(19, 53)
         )
 
         #expect(SelectedDayPlanWeeklyTimeline.startMinute == 0)
-        #expect(SelectedDayPlanWeeklyTimeline.endMinute == 24 * 60)
+        #expect(SelectedDayPlanWeeklyTimeline.endMinute == m(24, 0))
         #expect(
             SelectedDayPlanWeeklyTimeline.availability(
-                at: 9 * 60 + 6, workday: workday, editability: .editable
+                at: m(9, 6), workday: workday, editability: .editable
             ) == .outsideWorkday
         )
         #expect(
             SelectedDayPlanWeeklyTimeline.availability(
-                at: 9 * 60 + 7, workday: workday, editability: .editable
+                at: m(9, 7), workday: workday, editability: .editable
             ) == .editable
         )
         #expect(
             SelectedDayPlanWeeklyTimeline.availability(
-                at: 19 * 60 + 53, workday: workday, editability: .editable
+                at: m(19, 53), workday: workday, editability: .editable
             ) == .outsideWorkday
         )
         #expect(
             SelectedDayPlanWeeklyTimeline.availability(
-                at: 14 * 60, workday: workday,
-                editability: .elapsedToday(throughMinute: 14 * 60 + 18)
+                at: m(14, 0), workday: workday,
+                editability: .elapsedToday(throughMinute: m(14, 18))
             ) == .pastTime
         )
         #expect(
             SelectedDayPlanWeeklyTimeline.availability(
-                at: 14 * 60 + 30, workday: workday,
-                editability: .elapsedToday(throughMinute: 14 * 60 + 18)
+                at: m(14, 30), workday: workday,
+                editability: .elapsedToday(throughMinute: m(14, 18))
             ) == .editable
         )
         let ranges = SelectedDayPlanWeeklyTimeline.timeRanges(
             workday: workday,
-            editability: .elapsedToday(throughMinute: 14 * 60 + 18),
-            additionalBoundaries: [14 * 60 + 18]
+            editability: .elapsedToday(throughMinute: m(14, 18)),
+            additionalBoundaries: [m(14, 18)]
         )
         #expect(ranges.contains(
-            .init(startMinute: 9 * 60, endMinute: 9 * 60 + 7)
+            .init(startMinute: m(9, 0), endMinute: m(9, 7))
         ))
         #expect(ranges.contains(
-            .init(startMinute: 9 * 60 + 7, endMinute: 9 * 60 + 15)
+            .init(startMinute: m(9, 7), endMinute: m(9, 15))
         ))
         #expect(ranges.contains(
-            .init(startMinute: 14 * 60 + 15, endMinute: 14 * 60 + 18)
+            .init(startMinute: m(14, 15), endMinute: m(14, 18))
         ))
         #expect(ranges.contains(
-            .init(startMinute: 14 * 60 + 18, endMinute: 14 * 60 + 30)
+            .init(startMinute: m(14, 18), endMinute: m(14, 30))
         ))
         #expect(ranges.contains(
-            .init(startMinute: 19 * 60 + 45, endMinute: 19 * 60 + 53)
+            .init(startMinute: m(19, 45), endMinute: m(19, 53))
         ))
         #expect(ranges.contains(
-            .init(startMinute: 19 * 60 + 53, endMinute: 20 * 60)
+            .init(startMinute: m(19, 53), endMinute: m(20, 0))
         ))
         let creationRanges = SelectedDayPlanWeeklyTimeline.creationRanges(
-            starts: [9 * 60 + 7, 9 * 60 + 22, 9 * 60 + 37, 14 * 60 + 18],
-            endingAt: 19 * 60 + 53
+            starts: [m(9, 7), m(9, 22), m(9, 37), m(14, 18)],
+            endingAt: m(19, 53)
         )
         #expect(creationRanges.contains(
-            .init(startMinute: 9 * 60 + 7, endMinute: 9 * 60 + 22)
+            .init(startMinute: m(9, 7), endMinute: m(9, 22))
         ))
         #expect(creationRanges.contains(
-            .init(startMinute: 9 * 60 + 22, endMinute: 9 * 60 + 37)
+            .init(startMinute: m(9, 22), endMinute: m(9, 37))
         ))
         let finalCreationRange = SelectedDayPlanWeeklyTimeline.TimeRange(
-            startMinute: 14 * 60 + 18, endMinute: 19 * 60 + 53
+            startMinute: m(14, 18), endMinute: m(19, 53)
         )
         #expect(creationRanges.last == finalCreationRange)
 
@@ -569,13 +571,13 @@ struct SelectedDayPlanEditorStateTests {
         // leaving the old 15-minute white region clickable.
         let nextMinuteRanges = SelectedDayPlanWeeklyTimeline.timeRanges(
             workday: workday,
-            editability: .elapsedToday(throughMinute: 14 * 60 + 19)
+            editability: .elapsedToday(throughMinute: m(14, 19))
         )
         #expect(nextMinuteRanges.contains(
-            .init(startMinute: 14 * 60 + 15, endMinute: 14 * 60 + 19)
+            .init(startMinute: m(14, 15), endMinute: m(14, 19))
         ))
         #expect(nextMinuteRanges.contains(
-            .init(startMinute: 14 * 60 + 19, endMinute: 14 * 60 + 30)
+            .init(startMinute: m(14, 19), endMinute: m(14, 30))
         ))
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = try! #require(TimeZone(identifier: "UTC"))
@@ -590,7 +592,7 @@ struct SelectedDayPlanEditorStateTests {
         )))
         #expect(
             SelectedDayPlanWeeklyTimeline.availability(
-                at: 12 * 60,
+                at: m(12, 0),
                 workday: SelectedDayPlanWorkday(
                     isEnabled: false, startMinute: 0, endMinute: 0
                 ),

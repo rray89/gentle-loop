@@ -49,6 +49,17 @@ swift build \
   --product GentleLoopMac \
   -Xswiftc -warnings-as-errors
 
+# The app bundle also carries the command-line tool, so its optimized build must
+# succeed too.
+swift build \
+  --disable-sandbox \
+  --configuration release \
+  --cache-path "$SWIFTPM_CACHE" \
+  --config-path "$SWIFTPM_CONFIG" \
+  --security-path "$SWIFTPM_SECURITY" \
+  --product GentleLoopPlanCLI \
+  -Xswiftc -warnings-as-errors
+
 BUILD_DIR="$(
   swift build \
     --disable-sandbox \

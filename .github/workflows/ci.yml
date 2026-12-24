@@ -85,7 +85,7 @@ jobs:
           swift --version
 
       - name: Build tests (Debug)
-        run: swift build --build-tests
+        run: swift build --build-tests --disable-index-store -Xswiftc -gnone
 
       - name: Test (Debug, serial)
         run: python3 script/ci/test_shards.py run --shard ${{ matrix.shard }} --of 4 --out shard-result
@@ -112,10 +112,15 @@ jobs:
           persist-credentials: false
 
       # Every test target must also compile against the shipping Release
-      # interfaces. -enable-testing only permits @testable imports. The
-      # boundary step still runs when this one fails, so one run reports both.
+      # interfaces. -enable-testing only permits @testable imports, and -Onone
+      # skips optimizing code that is never run here: DEBUG stays undefined, so
+      # a Debug-only symbol still fails. The boundary step builds the shipped
+      # products optimized. It still runs when this one fails, so one run
+      # reports both.
       - name: Release compile check
-        run: swift build -c release --build-tests -Xswiftc -enable-testing
+        run: >-
+          swift build -c release --build-tests --disable-index-store
+          -Xswiftc -enable-testing -Xswiftc -Onone -Xswiftc -gnone
 
       - name: Release fixture boundary
         if: ${{ !cancelled() }}
