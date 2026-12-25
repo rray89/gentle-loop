@@ -22,7 +22,7 @@ enum M3NativeWire {
         try M3RetentionPayloadInspection.strictDecode(type, from: data)
     }
     static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: data).lowercaseHex
     }
     static func digest<T: Encodable>(_ value: T) throws -> String { digest(try encode(value)) }
     static func id(_ operation: UUID, _ label: String) -> UUID {

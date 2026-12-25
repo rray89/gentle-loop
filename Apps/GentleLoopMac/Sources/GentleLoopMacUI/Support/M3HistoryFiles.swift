@@ -3,6 +3,21 @@ import Darwin
 import Foundation
 import GentleLoopCore
 
+extension SHA256.Digest {
+    /// Same text as `String(format: "%02x", byte)` for each byte, without
+    /// parsing a format string 32 times for every digest.
+    var lowercaseHex: String {
+        let digits = Array("0123456789abcdef".utf8)
+        var text: [UInt8] = []
+        text.reserveCapacity(2 * Self.byteCount)
+        for byte in self {
+            text.append(digits[Int(byte >> 4)])
+            text.append(digits[Int(byte & 0x0f)])
+        }
+        return String(decoding: text, as: UTF8.self)
+    }
+}
+
 /// Closed file inventory. Writes and removal require established ownership;
 /// production admission and Debug example capabilities have separate origins.
 struct M3HistoryFiles: Sendable {
@@ -27,7 +42,7 @@ struct M3HistoryFiles: Sendable {
     }
 
     static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: data).lowercaseHex
     }
 
     /// Foundation can present a directory URL under /tmp while presenting the
