@@ -50,7 +50,8 @@ public final class ScheduledPromptNotifications {
     }
 
     /// `.accepted` means the request was handed to macOS, which may still
-    /// hold it back (Focus Mode, for example).
+    /// hold it back (Focus Mode, for example). The delivery is recorded at
+    /// once, so a request macOS refuses a moment later stays `.accepted`.
     func deliver(_ content: ScheduledPromptContent) -> M3NativeDeliveryResult.Notification {
         switch permission {
         case .unknown:
@@ -62,10 +63,18 @@ public final class ScheduledPromptNotifications {
         }
         current = content
         Task {
-            try? await center.add(
-                id: Self.identifierPrefix + content.id, title: content.title,
-                body: content.subtitle, hasActions: content.hasActions
-            )
+            do {
+                try await center.add(
+                    id: Self.identifierPrefix + content.id, title: content.title,
+                    body: content.subtitle, hasActions: content.hasActions
+                )
+            } catch {
+                // Most likely turned off since it was last read: the next
+                // delivery then records the real answer.
+                if current?.id == content.id { current = nil }
+                await refresh()
+                return
+            }
             // Withdrawn or replaced while macOS was taking the request.
             if current?.id != content.id { center.remove(id: Self.identifierPrefix + content.id) }
         }
