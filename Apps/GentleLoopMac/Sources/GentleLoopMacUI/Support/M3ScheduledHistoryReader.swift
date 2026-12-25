@@ -17,6 +17,8 @@ struct M3ScheduledHistoryInterval: Equatable, Sendable {
     let generation: Int
     /// Idle because reminders were paused for the day, not a gap in the plan.
     var remindersPaused = false
+    /// The run's own record of it, for Today; nil for paused time.
+    var source: M3ActualInterval? = nil
 }
 
 /// The run the scheduled executor in this process is carrying on now: open,
@@ -50,6 +52,8 @@ struct M3ScheduledHistoryDay: Equatable, Sendable {
     /// time its run recorded it open, if after its start; the rest has no
     /// evidence and is left out, not counted.
     let omittedOpenIntervalCount: Int
+    /// The answers its Ask First prompts got, or that they got none.
+    var outcomes: [M3AskFirstOutcomeEvent] = []
 
     var hasRecords: Bool { !intervals.isEmpty }
     /// History shows the day from these records: it has some, or a run left
@@ -120,6 +124,7 @@ final class M3ScheduledHistoryReader {
     private struct RunRecord {
         let destination: M3NativeRootIdentity
         let intervals: [M3ActualInterval]
+        let outcomes: [M3AskFirstOutcomeEvent]
         /// The last time each interval was recorded open by a commit of the run.
         let lastOpenAt: [UUID: Date]
         /// The interval the run's latest commit left open.
@@ -133,6 +138,8 @@ final class M3ScheduledHistoryReader {
         init(destination: M3NativeRootIdentity, snapshot: M3DataSnapshot) {
             self.destination = destination
             intervals = snapshot.actualIntervals
+            // Only explains the day in Today: an unreadable one is left out.
+            outcomes = ((try? M3AskFirstOutcomeEvent.all(in: snapshot.actionEvents)) ?? []).map(\.1)
             var lastOpenAt: [UUID: Date] = [:]
             var latest: (ordinal: Int, open: UUID?)?
             for event in snapshot.actionEvents where event.kind == M3NativeWire.commitKind {
@@ -237,7 +244,8 @@ final class M3ScheduledHistoryReader {
                 workdayStart: entries.map(\.workday.start).reduce(day?.workdayStart) { min($0 ?? $1, $1) },
                 workdayEnd: entries.map(\.workday.end).reduce(day?.workdayEnd) { max($0 ?? $1, $1) },
                 unreadableRunCount: day?.unreadableRunCount ?? 0,
-                omittedOpenIntervalCount: day?.omittedOpenIntervalCount ?? 0)
+                omittedOpenIntervalCount: day?.omittedOpenIntervalCount ?? 0,
+                outcomes: day?.outcomes ?? [])
         }
         return result
     }
@@ -267,6 +275,7 @@ final class M3ScheduledHistoryReader {
         var seen = Set<UUID>()
         var workdays: [M3WorkdaySnapshot] = []
         var unreadable = 0, omitted = 0
+        var outcomes: [M3AskFirstOutcomeEvent] = []
     }
 
     /// `runs` oldest first: a run opened on an earlier day is an earlier run.
@@ -320,17 +329,25 @@ final class M3ScheduledHistoryReader {
                       gathered[key, default: .init()].seen.insert(interval.executionID).inserted else { continue }
                 gathered[key]?.workdays.append(workday)
                 let candidate = M3ScheduledHistoryInterval(executionID: interval.executionID, kind: interval.kind,
-                    start: interval.startedAt, end: end, isOpen: isOpen, generation: run.generation)
+                    start: interval.startedAt, end: end, isOpen: isOpen, generation: run.generation, source: interval)
                 // An earlier run keeps the time it recorded.
                 fromRun[key, default: []] += Self.subtracting(gathered[key]?.accepted ?? [], from: candidate)
             }
-            for (key, intervals) in fromRun { gathered[key, default: .init()].accepted += intervals }
+            for (key, intervals) in fromRun {
+                gathered[key, default: .init()].accepted += intervals
+                // An answer belongs to the day whose recorded workdays hold it.
+                let workdays = gathered[key]?.workdays ?? []
+                gathered[key]?.outcomes += recorded.outcomes.filter { outcome in
+                    (cutoff.map { outcome.resolvedAt > $0 } ?? true)
+                        && workdays.contains { $0.startsAt <= outcome.resolvedAt && outcome.resolvedAt <= $0.endsAt }
+                }
+            }
         }
         return gathered.reduce(into: [:]) { result, entry in
             let (key, day) = entry
             result[key] = .init(dayKey: key, intervals: day.accepted.sorted { $0.start < $1.start },
                 workdayStart: day.workdays.map(\.startsAt).min(), workdayEnd: day.workdays.map(\.endsAt).max(),
-                unreadableRunCount: day.unreadable, omittedOpenIntervalCount: day.omitted)
+                unreadableRunCount: day.unreadable, omittedOpenIntervalCount: day.omitted, outcomes: day.outcomes)
         }
     }
 
@@ -349,7 +366,7 @@ final class M3ScheduledHistoryReader {
         return pieces.map {
             .init(executionID: candidate.executionID, kind: candidate.kind, start: $0.0, end: $0.1,
                   isOpen: candidate.isOpen && $0.1 == candidate.end, generation: candidate.generation,
-                  remindersPaused: candidate.remindersPaused)
+                  remindersPaused: candidate.remindersPaused, source: candidate.source)
         }
     }
 

@@ -207,7 +207,7 @@ enum M3TodayTimelineProjector {
         return text
     }
 
-    private static func recoveryExplanation(for actual: M3ActualInterval) throws -> String? {
+    static func recoveryExplanation(for actual: M3ActualInterval) throws -> String? {
         let expectedKind: M3ActualKind
         switch actual.reasonCode {
         case "a17.lifecycle.unavailable": expectedKind = .unavailable

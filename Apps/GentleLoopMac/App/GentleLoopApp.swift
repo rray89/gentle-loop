@@ -709,7 +709,8 @@ private struct TodaySceneContent: View {
                     store.schedulePanelPlanRead()
                 },
                 executionStatus: scheduledExecutor?.statusSource,
-                remindersPause: scheduledExecutor == nil ? nil : store.remindersPause
+                remindersPause: scheduledExecutor == nil ? nil : store.remindersPause,
+                scheduledExecutor: scheduledExecutor
             )
         }
         // Read in this body, outside the one-minute timeline, so a new

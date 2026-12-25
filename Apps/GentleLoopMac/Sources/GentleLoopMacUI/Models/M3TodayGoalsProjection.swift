@@ -27,6 +27,7 @@ struct M3TodayGoalsSummaryReason: Equatable, Sendable, Identifiable {
         case pendingFocus, missedNoResponse, expiredNoResponse, skipped, awayInterruption, awayCredit
         case protectedFocus, protectedIdle, protectedSuppression
         case temporaryFocus, temporaryRest, unavailable, unknown, excludedShortExecution
+        case remindersPaused
     }
     let id: String
     let kind: Kind

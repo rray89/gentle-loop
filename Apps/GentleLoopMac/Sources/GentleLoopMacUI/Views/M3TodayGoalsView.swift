@@ -200,6 +200,7 @@ struct M3TodayGoalsView: View {
         case .unavailable: "power"
         case .unknown: "questionmark.circle"
         case .excludedShortExecution: "info.circle"
+        case .remindersPaused: "bell.slash"
         }
     }
     private func accent(_ metric: Metric) -> Color {

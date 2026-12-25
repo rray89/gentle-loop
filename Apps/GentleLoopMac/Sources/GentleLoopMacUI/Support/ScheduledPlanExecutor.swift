@@ -203,6 +203,7 @@ public final class ScheduledPlanExecutor {
         finishClosing()
         phase = .stopped
         store?.scheduledBlockInProgress = nil
+        store?.scheduledRunNow = nil
     }
 
     /// Clear History or Reset is about to replace the calendar: the open run
@@ -1292,17 +1293,55 @@ public final class ScheduledPlanExecutor {
         if lease?.owner.writeInFlight == true { statusDeferred = true; return }
         statusDeferred = false
         statusSource.status = currentStatus()
-        let block = blockInProgressForDisplay()
+        // A plain journal read: it never qualifies the run (see `alignStartPolicy`).
+        let snapshot = executingRun.flatMap { _ in try? lease?.repository.loadSnapshot() }
+        let block = snapshot.flatMap { blockInProgressForDisplay($0) }
         if store?.scheduledBlockInProgress != block { store?.scheduledBlockInProgress = block }
+        let now = snapshot.map { runNow($0) }
+        if store?.scheduledRunNow != now { store?.scheduledRunNow = now }
     }
 
-    /// The Focus or Rest the open run is in, for the menu bar and Today. A
-    /// plain journal read: it never qualifies the run (see `alignStartPolicy`).
+    /// What the open run is in and asks, for Today. Only an Ask whose prompt
+    /// can be answered now is included.
+    private func runNow(_ snapshot: M3DataSnapshot) -> ScheduledRunNow {
+        var asked: M3PendingPayload?
+        if let pending, let payload = try? M3NativeAskEpisode.pending(snapshot),
+           payload.generationID == pending.generationID, payload.status == .awaitingDecision {
+            asked = payload
+        }
+        return .init(current: M3NativeAskEpisode.current(snapshot), pending: asked)
+    }
+
+    /// An action of Today's current status: the same commands as the prompt's
+    /// buttons, the menu bar's presentation switch and the break screen's
+    /// Focus button. One made for an earlier state does nothing.
+    func perform(_ action: M3TodayCurrentAction) {
+        guard response == nil, !closingRun, !shuttingDown else { return }
+        switch action.intent {
+        case .startPending, .skipPending:
+            guard let pending, let asked = action.token.pending, asked.generationID == pending.generationID,
+                  asked.occurrenceID == pending.occurrenceID, asked.revision == pending.revision else { return }
+            respond(action.intent == .startPending ? .start(pending) : .skip(pending))
+        case .onScreenRest, .offScreenRest:
+            let target: ScheduledRestPresentationMode = action.intent == .onScreenRest ? .onScreen : .offScreen
+            guard let mode = restPresentation.restPresentationMode, mode != target else { return }
+            restPresentation.toggleRestPresentation()
+        case .focusNow:
+            guard handoverAt == nil, !handoffReached, let producer,
+                  let controls = try? producer.askRestControls(),
+                  controls.token.executionID == action.token.executionID else { return }
+            // A refusal is shown by the status, as after the break screen's button.
+            try? producer.restAction(.focusNow(token: controls.token))
+            publishStatus()
+        case .restNow, .endTemporary, .hidePending:
+            break
+        }
+    }
+
+    /// The Focus or Rest the open run is in, for the menu bar and Today.
     /// Nothing once the run is closing, handed over or no longer acting.
-    private func blockInProgressForDisplay() -> ScheduledBlockInProgress? {
-        guard executingRun != nil, let lease,
-              let snapshot = try? lease.repository.loadSnapshot(),
-              let current = M3NativeAskEpisode.current(snapshot),
+    private func blockInProgressForDisplay(_ snapshot: M3DataSnapshot) -> ScheduledBlockInProgress? {
+        guard let current = M3NativeAskEpisode.current(snapshot),
               current.kind == .focus || current.kind == .rest,
               let audit = try? M3NativeReceiptAuthority.audit(snapshot),
               let boundary = (try? M3NativeAskEpisode.executionBoundary(snapshot, context: audit.context)) ?? nil

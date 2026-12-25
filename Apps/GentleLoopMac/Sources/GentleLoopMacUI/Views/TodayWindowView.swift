@@ -73,6 +73,7 @@ public struct TodayWindowView: View {
     private let onScheduleChanged: (@MainActor () -> Void)?
     private let executionStatus: ScheduleExecutionStatusSource?
     private let remindersPause: RemindersPausedTodayStore?
+    private let scheduledExecutor: ScheduledPlanExecutor?
 
     #if DEBUG
     @Environment(\.gentleLoopFounderEditionOverride)
@@ -116,7 +117,8 @@ public struct TodayWindowView: View {
         initialDestination: MainNavigationDestination = .today,
         onScheduleChanged: (@MainActor () -> Void)? = nil,
         executionStatus: ScheduleExecutionStatusSource? = nil,
-        remindersPause: RemindersPausedTodayStore? = nil
+        remindersPause: RemindersPausedTodayStore? = nil,
+        scheduledExecutor: ScheduledPlanExecutor? = nil
     ) {
         self.state = state
         makeInsightsState = insightsState
@@ -137,6 +139,7 @@ public struct TodayWindowView: View {
         self.onScheduleChanged = onScheduleChanged
         self.executionStatus = executionStatus
         self.remindersPause = remindersPause
+        self.scheduledExecutor = scheduledExecutor
         _navigation = State(
             initialValue: TodayWindowNavigationState(
                 configuration: configuration,
@@ -151,7 +154,18 @@ public struct TodayWindowView: View {
 
             switch navigation.selection {
             case .today:
-                todayDetail
+                if let scheduled = state.scheduled {
+                    TodayScheduledView(
+                        state: scheduled,
+                        executionStatus: executionStatus,
+                        remindersPause: remindersPause,
+                        timeZone: planTimeZone ?? .autoupdatingCurrent,
+                        readClock: scheduleClock ?? Date.init,
+                        onAction: { perform($0, owner: scheduled.currentOwner) }
+                    )
+                } else {
+                    todayDetail
+                }
             case .schedule:
                 VStack(spacing: 0) {
                 if ScheduleExecutionStatusSection.displayedStatus(
@@ -234,6 +248,26 @@ public struct TodayWindowView: View {
     ) async {
         await adopt(committed)
         try? await reload()
+    }
+
+    /// The run's own Rest and its prompts belong to the scheduled executor;
+    /// a timer started by hand is the store's, as in the menu-bar panel.
+    private func perform(_ action: M3TodayCurrentAction, owner: TodayScheduledViewState.CurrentOwner) {
+        switch action.intent {
+        case .startPending, .skipPending:
+            scheduledExecutor?.perform(action)
+        case .restNow:
+            send(.startRest)
+        case .endTemporary:
+            send(.endCurrentPhase)
+        case .focusNow:
+            // Offered on a run's Rest (never on its Focus), or on no run at all.
+            if owner == .run { scheduledExecutor?.perform(action) } else { send(.startFocus) }
+        case .onScreenRest, .offScreenRest:
+            if owner == .run { scheduledExecutor?.perform(action) } else { send(.showBreakPresentation) }
+        case .hidePending:
+            break
+        }
     }
 
     private var isFounderEdition: Bool {

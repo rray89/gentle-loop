@@ -6,6 +6,8 @@ import SwiftUI
 struct M3TodayTimelineView: View {
     let projection: M3TodayTimelineProjection
     let now: Date
+    /// The day, its zone and each record's identity. Today itself leaves them out.
+    var showsRecordIdentity = true
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -22,8 +24,10 @@ struct M3TodayTimelineView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Your schedule").font(.title3.weight(.semibold))
-                Text("\(projection.day.dateKey) · \(projection.day.timeZoneIdentifier)")
-                    .font(.caption).foregroundStyle(.secondary)
+                if showsRecordIdentity {
+                    Text("\(projection.day.dateKey) · \(projection.day.timeZoneIdentifier)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let workday = projection.day.workday {
                     Text("Workday \(time(workday.startsAt))–\(time(workday.endsAt))")
                         .font(.caption).foregroundStyle(.secondary)
@@ -294,9 +298,11 @@ struct M3TodayTimelineView: View {
             LabeledContent("Shown", value: "\(time(segment.start, seconds: true))–\(time(segment.end, seconds: true))")
             LabeledContent("Recorded start", value: instant(segment.sourceStart))
             LabeledContent("Recorded end", value: segment.sourceEnd.map(instant) ?? "Open — no end recorded")
-            LabeledContent("Record", value: segment.recordID.uuidString)
-            if let occurrenceID = segment.occurrenceID {
-                LabeledContent("Occurrence", value: occurrenceID.uuidString)
+            if showsRecordIdentity {
+                LabeledContent("Record", value: segment.recordID.uuidString)
+                if let occurrenceID = segment.occurrenceID {
+                    LabeledContent("Occurrence", value: occurrenceID.uuidString)
+                }
             }
             Text("Times use \(projection.day.timeZoneIdentifier).")
                 .foregroundStyle(.secondary)

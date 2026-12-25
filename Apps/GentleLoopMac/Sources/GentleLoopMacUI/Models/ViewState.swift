@@ -208,6 +208,9 @@ public struct TodayWindowViewState: Equatable, Sendable {
     public let status: StatusPopoverViewState
     public let timeline: TodayTimeline
     public let ambientSnapshot: AmbientSnapshot
+    /// The day as scheduled reminders run it. Today shows it in place of the
+    /// two above when it is set.
+    var scheduled: TodayScheduledViewState?
 
     public init(
         status: StatusPopoverViewState,

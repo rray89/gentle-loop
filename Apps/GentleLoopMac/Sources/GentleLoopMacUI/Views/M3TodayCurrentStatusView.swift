@@ -183,6 +183,11 @@ struct M3TodayCurrentStatusView: View {
 
     private func nextSummary(_ next: M3TodayCurrentNext) -> String {
         let kind = next.kind.rawValue.capitalized
+        // A block without a note has only its kind for a title.
+        if next.title == kind {
+            return next.isPending
+                ? "\(kind) \(time(next.startsAt))–\(time(next.endsAt))" : "\(kind) at \(time(next.startsAt))"
+        }
         return next.isPending
             ? "\(next.title) · \(kind) \(time(next.startsAt))–\(time(next.endsAt))"
             : "\(next.title) · \(kind) at \(time(next.startsAt))"

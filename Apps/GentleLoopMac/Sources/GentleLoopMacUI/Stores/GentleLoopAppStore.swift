@@ -205,6 +205,9 @@ public final class GentleLoopAppStore {
     /// while the executor owns reminders, so without this a started
     /// scheduled block showed as Ready. Display only; no control acts on it.
     var scheduledBlockInProgress: ScheduledBlockInProgress?
+    /// What the scheduled executor's open run is in and asks, for Today; nil
+    /// while no run is carried on.
+    var scheduledRunNow: ScheduledRunNow?
 
     /// The calendar the scheduled executor borrows. Re-read on every use:
     /// Clear History can replace it.
@@ -1909,11 +1912,53 @@ public final class GentleLoopAppStore {
 
     public func today() -> TodayWindowViewState {
         let reading = projectionReading(for: readClock())
-        return TodayWindowViewState(
-            status: status(at: reading),
-            timeline: timeline(at: reading, plan: planOutlook()),
+        let recorded = scheduledHistoryToday(at: reading.wallTime)
+        let status = status(at: reading)
+        var state = TodayWindowViewState(
+            status: status,
+            timeline: timeline(at: reading, plan: planOutlook(), scheduledDay: recorded),
             ambientSnapshot: ambient(at: reading.wallTime)
         )
+        state.scheduled = scheduledToday(recorded, controls: status.controls, at: reading)
+        return state
+    }
+
+    /// Today as the scheduled executor runs it. Nil, so Today keeps its
+    /// earlier content, while it does not own reminders, before setup is
+    /// finished, and until today's plan has been read.
+    private func scheduledToday(
+        _ recorded: M3ScheduledHistoryDay?, controls: [StatusControl], at reading: ClockReading
+    ) -> TodayScheduledViewState? {
+        guard scheduledExecutionOwnsReminders, onboardingProgress.isCompleted, let plans = panelPlans else { return nil }
+        let now = reading.wallTime
+        let zone = configuration.workdayCalendar
+            .flatMap { TimeZone(identifier: $0.anchorTimeZoneIdentifier) } ?? timeZone
+        let date = WorkdayCalendar.date(at: now, in: zone)
+        let manual = sessionState.activeIntent.map { intent in
+            TodayScheduledProjector.ManualTimer(
+                id: intent.id, isRest: intent.kind == .timedRest, startedAt: min(intent.startedAt, now),
+                endsAt: now.addingTimeInterval(intent.authoritativeRemainingDuration(at: reading))
+            )
+        }
+        do {
+            let window = try configuration.workWindow(on: date, fallbackTimeZone: zone)
+            return try TodayScheduledProjector.project(.init(
+                now: now, dateKey: date.storageKey, timeZone: zone,
+                workday: window.map {
+                    .init(ruleID: $0.ruleID, ruleRevision: $0.ruleRevision, localDayKey: $0.localDayKey,
+                          startsAt: $0.startAt, endsAt: $0.endAt, timeZoneIdentifier: $0.timeZoneIdentifier)
+                },
+                plan: plans.today, tomorrow: plans.tomorrow,
+                planTimeZone: TimeZone(identifier: plans.zoneIdentifier) ?? zone,
+                recorded: recorded, run: scheduledRunNow, block: scheduledBlockInProgress,
+                restMode: scheduledExecution?.restPresentation.restPresentationMode,
+                pausedToday: remindersPause.isPausedToday, manual: manual, controls: controls
+            ))
+        } catch {
+            let description = String(describing: error)
+            Self.logger.error("Scheduled Today projection rejected: \(description, privacy: .public)")
+            return nil
+        }
     }
 
     /// The Schedule adapter receives the same injected clock as the running
@@ -1986,7 +2031,8 @@ public final class GentleLoopAppStore {
 
     private func timeline(
         at reading: ClockReading,
-        plan: PanelPlanOutlook? = nil
+        plan: PanelPlanOutlook? = nil,
+        scheduledDay: M3ScheduledHistoryDay?? = nil
     ) -> TodayTimeline {
         let seed = timelineSeed(for: reading.wallTime)
         do {
@@ -1996,7 +2042,7 @@ public final class GentleLoopAppStore {
                 at: reading,
                 scheduleRules: scheduleRules,
                 timeZone: timeZone,
-                scheduledDay: scheduledHistoryToday(at: reading.wallTime),
+                scheduledDay: scheduledDay ?? scheduledHistoryToday(at: reading.wallTime),
                 plan: plan
             )
         } catch {
