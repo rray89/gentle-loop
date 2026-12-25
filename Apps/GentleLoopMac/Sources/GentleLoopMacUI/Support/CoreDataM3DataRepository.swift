@@ -639,6 +639,8 @@ public final class CoreDataM3DataRepository:
         try M3AuthorityLock.withLock(at: admission.rootURL) {
             let pin = try admission.attach(using: permit)
             defer { pin.detached() }
+            // Refuses a store that is not this root's own single file.
+            _ = try ManagedStoreIdentity(url: store, root: admission.rootURL)
             try recoverInterruptedWrite(at: store)
         }
     }
