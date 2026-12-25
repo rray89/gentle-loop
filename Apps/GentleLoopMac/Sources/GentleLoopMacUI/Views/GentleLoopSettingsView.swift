@@ -968,6 +968,9 @@ public struct GentleLoopSettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             RemindersPausedTodayToggle(store: store.remindersPause)
+            if let notifications = store.promptNotifications {
+                PromptNotificationsRow(notifications: notifications)
+            }
         } header: {
             Text("Reminders")
         }

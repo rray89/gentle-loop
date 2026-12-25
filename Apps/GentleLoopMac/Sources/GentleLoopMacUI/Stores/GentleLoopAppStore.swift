@@ -126,6 +126,8 @@ public final class GentleLoopAppStore {
     /// Device-local "Pause reminders for today". Persisted separately from
     /// configuration, plans and history; its day follows `selectedPlanTimeZone`.
     public let remindersPause: RemindersPausedTodayStore
+    /// Set once at a live launch, before any window opens; nil elsewhere.
+    @ObservationIgnored public var promptNotifications: ScheduledPromptNotifications?
     /// The sole persisted-plan module for Schedule and reminder callers. Its
     /// authority is resolved from the stored plans; a successful Reset
     /// replaces them, so the store resolves it again then.

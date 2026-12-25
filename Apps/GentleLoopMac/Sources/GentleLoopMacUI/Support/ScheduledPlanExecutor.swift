@@ -52,6 +52,8 @@ public final class ScheduledPlanExecutor {
     private let presence: SystemDeadlinePresenceMonitor
     private let scheduler: any RuntimeWakeScheduling
     private let presenter: any ScheduledPromptPresenting
+    /// Used only when `presenter` cannot show a prompt.
+    public var promptNotifications: ScheduledPromptNotifications?
     private let makeScreen: (M3NativeAskProducer, TimeZone, BreakDisplaySelection) -> any BreakPresentationCoordinating
     private let changeDebounce: TimeInterval
     private let pollInterval: TimeInterval?
@@ -73,7 +75,9 @@ public final class ScheduledPlanExecutor {
     private var zone: TimeZone = .autoupdatingCurrent
     private(set) var pending: M3NativePendingToken?
     private var askPromptID: String?
-    private var headsUpPrompt: (id: String, until: Date, block: HeadsUpBlock)?
+    /// The Ask waiting for a display: its card could not be shown.
+    private var askNeedsCard = false
+    private var headsUpPrompt: (id: String, until: Date, block: HeadsUpBlock, isCard: Bool)?
     /// A block as its heads-up announced it: the occurrence and its start.
     private struct HeadsUpBlock: Hashable { let occurrenceID: UUID; let startsAt: Date }
     /// Heads-ups already shown today, carried across re-segmented runs: an
@@ -604,7 +608,7 @@ public final class ScheduledPlanExecutor {
         screen = nil
         occurrences = [:]
         if keepingHeadsUp {
-            if let askPromptID { presenter.dismiss(id: askPromptID) }
+            if let askPromptID { dismissPrompt(id: askPromptID) }
             askPromptID = nil
         } else {
             dismissPrompts()
@@ -652,7 +656,7 @@ public final class ScheduledPlanExecutor {
     private func refreshPrompt(_ runner: M3NativeAskProducer) {
         let now = clock().wallTime
         if let headsUp = headsUpPrompt, now >= headsUp.until {
-            presenter.dismiss(id: headsUp.id)
+            dismissPrompt(id: headsUp.id)
             headsUpPrompt = nil
         }
         var next: (token: M3NativePendingToken, details: M3AskFirstPendingDetails?)?
@@ -666,33 +670,53 @@ public final class ScheduledPlanExecutor {
                           policyGeneration: audit.context.policyGeneration), prompt.askFirst)
         }
         guard let next else {
-            if let askPromptID { presenter.dismiss(id: askPromptID) }
+            if let askPromptID { dismissPrompt(id: askPromptID) }
             askPromptID = nil
             pending = nil
             return
         }
         if next.token != pending {
             pending = next.token
-            _ = showAsk(next.token, details: next.details)
+            showAsk(next.token, details: next.details)
         }
     }
 
+    private enum Shown: Equatable {
+        case card, notification(M3NativeDeliveryResult.Notification), nothing
+
+        var reachedPerson: Bool { self == .card || self == .notification(.accepted) }
+    }
+
+    private func show(_ content: ScheduledPromptContent) -> Shown {
+        if presenter.show(content) {
+            promptNotifications?.remove(id: content.id)
+            return .card
+        }
+        return promptNotifications.map { Shown.notification($0.deliver(content)) } ?? .nothing
+    }
+
+    private func dismissPrompt(id: String) {
+        presenter.dismiss(id: id)
+        promptNotifications?.remove(id: id)
+    }
+
     @discardableResult
-    private func showAsk(_ token: M3NativePendingToken, details: M3AskFirstPendingDetails?) -> Bool {
+    private func showAsk(_ token: M3NativePendingToken, details: M3AskFirstPendingDetails?) -> Shown {
         let id = "ask-\(token.generationID.uuidString)"
-        if let askPromptID, askPromptID != id { presenter.dismiss(id: askPromptID) }
-        if let headsUp = headsUpPrompt { presenter.dismiss(id: headsUp.id); headsUpPrompt = nil }
+        if let askPromptID, askPromptID != id { dismissPrompt(id: askPromptID) }
+        if let headsUp = headsUpPrompt { dismissPrompt(id: headsUp.id); headsUpPrompt = nil }
         askPromptID = id
         let occurrence = occurrences[token.occurrenceID]
         let kind = details?.targetKind ?? occurrence?.kind ?? .focus
-        let shown = presenter.show(.scheduled(id: id, kind: .askToStart, blockKind: kind == .rest ? .rest : .focus,
+        let shown = show(.scheduled(id: id, kind: .askToStart, blockKind: kind == .rest ? .rest : .focus,
             start: details?.occurrenceStartsAt ?? occurrence?.startsAt ?? clock().wallTime,
             end: details?.occurrenceEndsAt ?? occurrence?.endsAt ?? clock().wallTime,
             timeZone: zone, locale: .autoupdatingCurrent,
             onStart: { [weak self] in self?.respond(.start(token)) },
             onSkip: { [weak self] in self?.respond(.skip(token)) },
             onStartOnScreen: { [weak self] in self?.respond(.start(token), restPresentation: .onScreen) }))
-        if shown {
+        askNeedsCard = shown != .card
+        if shown == .card {
             // A re-delivery (details nil) is not measured against the block's start.
             ScheduledBoundaryTiming.note(.promptShown, planned: details?.occurrenceStartsAt,
                 ["kind=ask", "occurrence=\(token.occurrenceID.uuidString)"])
@@ -701,9 +725,18 @@ public final class ScheduledPlanExecutor {
     }
 
     /// A delivery the run claimed. The result records whether the prompt
-    /// panel actually showed it; nothing activates the app or takes focus.
+    /// panel actually showed it, or else whether macOS took a notification;
+    /// nothing activates the app or takes focus.
     private func record(_ claim: M3NativeDeliveryClaim) -> M3NativeDeliveryResult {
         var companion = M3NativeDeliveryResult.Companion.unavailable
+        var notification = M3NativeDeliveryResult.Notification.permissionNotRequested
+        func note(_ shown: Shown) {
+            switch shown {
+            case .card: companion = .recorded
+            case let .notification(result): notification = result
+            case .nothing: break
+            }
+        }
         if !closingRun, pauseClosesAt == nil, !remindersPause.isPausedToday {
             switch claim.channel {
             case .headsUp:
@@ -711,46 +744,51 @@ public final class ScheduledPlanExecutor {
                     let block = HeadsUpBlock(occurrenceID: occurrence.occurrenceID, startsAt: occurrence.startsAt)
                     if shownHeadsUps.contains(block) {
                         // An earlier run of today already showed it: never again.
-                        if headsUpPrompt?.block == block { companion = .recorded }
-                    } else if showHeadsUp(occurrence, until: claim.eligibleUntil) {
-                        shownHeadsUps.insert(block)
-                        companion = .recorded
+                        if let headsUpPrompt, headsUpPrompt.block == block {
+                            note(headsUpPrompt.isCard ? .card : .notification(.accepted))
+                        }
+                    } else {
+                        let shown = showHeadsUp(occurrence, until: claim.eligibleUntil)
+                        if shown.reachedPerson { shownHeadsUps.insert(block) }
+                        note(shown)
                     }
                 }
             case .finalRetry:
-                if let pending, pending.generationID == claim.pendingGenerationID,
-                   showAsk(pending, details: nil) {
-                    companion = .recorded
+                if let pending, pending.generationID == claim.pendingGenerationID {
+                    note(showAsk(pending, details: nil))
                 }
             case .started, .delayed, .card:
                 break
             }
         }
-        return .init(claimID: claim.claimID, notification: .permissionNotRequested, companion: companion)
+        return .init(claimID: claim.claimID, notification: notification, companion: companion)
     }
 
-    private func showHeadsUp(_ occurrence: M3PlannedOccurrence, until: Date) -> Bool {
+    private func showHeadsUp(_ occurrence: M3PlannedOccurrence, until: Date) -> Shown {
         let id = "headsUp-\(occurrence.occurrenceID.uuidString)"
-        if askPromptID != nil { return false }
-        let shown = presenter.show(.scheduled(id: id, kind: .headsUp,
+        if askPromptID != nil { return .nothing }
+        let shown = show(.scheduled(id: id, kind: .headsUp,
             blockKind: occurrence.kind == .rest ? .rest : .focus,
             start: occurrence.startsAt, end: occurrence.endsAt, timeZone: zone, locale: .autoupdatingCurrent))
-        guard shown else { return false }
-        ScheduledBoundaryTiming.note(.promptShown, planned: nil,
-            ["kind=heads-up", "occurrence=\(occurrence.occurrenceID.uuidString)"])
-        headsUpPrompt = (id, until, HeadsUpBlock(occurrenceID: occurrence.occurrenceID, startsAt: occurrence.startsAt))
+        guard shown.reachedPerson else { return shown }
+        if shown == .card {
+            ScheduledBoundaryTiming.note(.promptShown, planned: nil,
+                ["kind=heads-up", "occurrence=\(occurrence.occurrenceID.uuidString)"])
+        }
+        headsUpPrompt = (id, until, HeadsUpBlock(occurrenceID: occurrence.occurrenceID, startsAt: occurrence.startsAt),
+                         shown == .card)
         schedule("headsUp", at: until) { [weak self] in
             guard let self, let headsUp = headsUpPrompt, headsUp.id == id else { return }
-            presenter.dismiss(id: id)
+            dismissPrompt(id: id)
             headsUpPrompt = nil
         }
-        return true
+        return shown
     }
 
     private func dismissPrompts() {
-        if let askPromptID { presenter.dismiss(id: askPromptID) }
+        if let askPromptID { dismissPrompt(id: askPromptID) }
         askPromptID = nil
-        if let headsUp = headsUpPrompt { presenter.dismiss(id: headsUp.id) }
+        if let headsUp = headsUpPrompt { dismissPrompt(id: headsUp.id) }
         headsUpPrompt = nil
         cancelWake("headsUp")
     }
@@ -770,7 +808,7 @@ public final class ScheduledPlanExecutor {
             catch {
                 if let self, self.producer === producer, pending == value.token {
                     pending = nil
-                    if let askPromptID { presenter.dismiss(id: askPromptID) }
+                    if let askPromptID { dismissPrompt(id: askPromptID) }
                     askPromptID = nil
                     publishStatus()
                 }
@@ -796,7 +834,12 @@ public final class ScheduledPlanExecutor {
     func settleResponseForTesting() async { await response?.value }
     #endif
 
-    public func displaysChanged() { (screen as? M3ScheduledRestScreen)?.displayConfigurationChanged() }
+    public func displaysChanged() {
+        (screen as? M3ScheduledRestScreen)?.displayConfigurationChanged()
+        if askNeedsCard, let pending, response == nil, !closingRun, pauseClosesAt == nil {
+            showAsk(pending, details: nil)
+        }
+    }
 
     func presenceDidChange() {
         // A presence fact changes the lifecycle source the click's frozen
@@ -1082,7 +1125,7 @@ public final class ScheduledPlanExecutor {
         attemptStart()
         if let headsUp = headsUpPrompt,
            occurrences[headsUp.block.occurrenceID]?.startsAt != headsUp.block.startsAt {
-            presenter.dismiss(id: headsUp.id)
+            dismissPrompt(id: headsUp.id)
             headsUpPrompt = nil
             cancelWake("headsUp")
         }

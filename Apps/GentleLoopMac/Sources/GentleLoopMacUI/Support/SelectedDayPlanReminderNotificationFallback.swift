@@ -187,6 +187,8 @@ final class SelectedDayPlanReminderNotificationFallback {
                 actions: [start, skip, continueCurrent],
                 intentIdentifiers: []
             ),
+            // Setting categories replaces them all, so both are set here.
+            ScheduledPromptNotifications.category(),
         ])
     }
 

@@ -31,6 +31,8 @@ public final class SystemAppLifecycleMonitor:
     public var onDidFinishLaunching: (() -> Void)?
     public var onSelectedDayReminderAction:
         ((SelectedDayPlanTransitionAction, String?) -> Void)?
+    /// A click on a scheduled prompt's notification: request, then action.
+    public var onScheduledPromptResponse: ((String, String) -> Void)?
 
     private static let logger = Logger(
         subsystem: "com.gentleloop.mac",
@@ -153,12 +155,30 @@ public final class SystemAppLifecycleMonitor:
 }
 
 extension SystemAppLifecycleMonitor: @preconcurrency UNUserNotificationCenterDelegate {
+    /// macOS hides a notification while its app is active. A scheduled
+    /// prompt's stands in for a card that could not be shown, so it stays.
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler:
+            @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        let isPrompt = notification.request.identifier
+            .hasPrefix(ScheduledPromptNotifications.identifierPrefix)
+        completionHandler(isPrompt ? [.banner, .list, .sound] : [])
+    }
+
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         defer { completionHandler() }
+        let requestIdentifier = response.notification.request.identifier
+        if requestIdentifier.hasPrefix(ScheduledPromptNotifications.identifierPrefix) {
+            onScheduledPromptResponse?(requestIdentifier, response.actionIdentifier)
+            return
+        }
         guard let action = SelectedDayPlanReminderNotificationFallback.action(
             for: response.actionIdentifier
         ) else {

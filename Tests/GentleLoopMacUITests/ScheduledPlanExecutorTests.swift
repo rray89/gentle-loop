@@ -80,6 +80,19 @@ import GentleLoopCore
     }
 }
 
+@MainActor final class RecordingPromptNotificationCenter: ScheduledPromptNotificationServing {
+    var current = ScheduledPromptNotifications.Permission.notRequested
+    var requests = 0
+    var sent: [(id: String, hasActions: Bool)] = []
+    var removed: Set<String> = []
+    func permission() async -> ScheduledPromptNotifications.Permission { current }
+    func requestPermission() async { requests += 1; current = .allowed }
+    func add(id: String, title: String, body: String, hasActions: Bool) async throws { sent.append((id, hasActions)) }
+    func remove(id: String) { removed.insert(id) }
+    /// Lets a delivery already handed over run.
+    func settle() async { for _ in 0..<10 { await Task.yield() } }
+}
+
 @MainActor final class ExecutorHarness {
     let scope: M3ExecutorLaunchScope
     let admission: M3ProductionExecutorAdmission
@@ -245,6 +258,52 @@ struct ScheduledPlanExecutorTests {
         try await h.advance(toMinute: 606)
         #expect(try h.deliveryResults().map(\.companion) == [.recorded, .unavailable])
         #expect(Set(h.presenter.asks.map(\.id)).count == 1)
+        await h.close()
+    }
+
+    @Test("A prompt with no display goes out as a notification that can start the block, or as a card once a display returns")
+    func notificationWhenNoCard() async throws {
+        let h = try ExecutorHarness()
+        try await h.setUp([focus(540, 600), rest(600, 615), focus(615, 660)], mode: .askFirst)
+        try await h.advance(toMinute: 530)
+        h.makeRunner()
+        let center = RecordingPromptNotificationCenter()
+        let notifications = ScheduledPromptNotifications(center: center)
+        h.runner.promptNotifications = notifications
+        await notifications.refresh()
+        h.presenter.available = false
+        h.runner.start()
+
+        // Not allowed yet: nothing is sent and macOS is not asked.
+        try await h.advance(toMinute: 540)
+        await center.settle()
+        #expect(center.sent.isEmpty && center.requests == 0)
+
+        await notifications.requestPermission()
+        try await h.advance(toMinute: 545)
+        await center.settle()
+        let ask = try #require(center.sent.last)
+        #expect(ask.hasActions)
+        #expect(try h.deliveryResults().last?.notification == .accepted)
+        #expect(try h.deliveryResults().last?.companion == .unavailable)
+        notifications.respond(requestIdentifier: "another prompt",
+                              actionIdentifier: ScheduledPromptNotifications.startActionIdentifier)
+        #expect(h.runner.pending != nil)
+        notifications.respond(requestIdentifier: ask.id,
+                              actionIdentifier: ScheduledPromptNotifications.startActionIdentifier)
+        await h.runner.settleResponseForTesting()
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.kind == .focus)
+        #expect(center.removed.contains(ask.id))
+
+        // The Rest's Ask: a display returns, so its card replaces the notification.
+        try await h.advance(toMinute: 600)
+        await center.settle()
+        let rest = try #require(center.sent.last)
+        #expect(rest.id != ask.id)
+        h.presenter.available = true
+        h.runner.displaysChanged()
+        #expect(h.presenter.visible?.blockKind == .rest)
+        #expect(center.removed.contains(rest.id))
         await h.close()
     }
 

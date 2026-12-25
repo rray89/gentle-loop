@@ -225,6 +225,15 @@ struct GentleLoopApp: App {
             executor?.openDestination = { action in
                 statusItemWindowRouter.perform(action == .finishSetup ? .openOnboarding : .openToday)
             }
+            if let executor {
+                let notifications = ScheduledPromptNotifications()
+                executor.promptNotifications = notifications
+                bootstrap.store.promptNotifications = notifications
+                appLifecycleMonitor.onScheduledPromptResponse = {
+                    notifications.respond(requestIdentifier: $0, actionIdentifier: $1)
+                }
+                Task { await notifications.refresh() }
+            }
             executionStatus.source = executor?.statusSource
             executionStatus.restPresentation = executor?.restPresentation
             // Read the plan once now, so the first panel opens on it.
