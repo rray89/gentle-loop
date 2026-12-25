@@ -148,7 +148,8 @@ struct M3IsolatedLegacyHandoverTests {
         try #require(sqlite3_db_cacheflush(database) == SQLITE_OK)
         let torn = try (Data(contentsOf: store), Data(contentsOf: journal))
         try #require(sqlite3_exec(database, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
-        try #require(torn.0 != Data(contentsOf: store))
+        let committed = try Data(contentsOf: store)
+        try #require(torn.0 != committed)
         try torn.0.write(to: store)
         try torn.1.write(to: journal)
     }
