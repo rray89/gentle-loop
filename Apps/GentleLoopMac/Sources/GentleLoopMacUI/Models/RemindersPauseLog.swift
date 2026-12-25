@@ -82,7 +82,9 @@ public final class RemindersPauseLog {
                                      start: last.end, end: now, state: .ended, workday: workday))
             }
         }
-        let next = RemindersPauseInterval(id: UUID(), dayKey: dayKey, kind: kind, start: now, end: now,
+        // After the clock is set back, the time already recorded is not counted twice.
+        let start = max(now, entries.last?.end ?? now)
+        let next = RemindersPauseInterval(id: UUID(), dayKey: dayKey, kind: kind, start: start, end: start,
                                           state: .open, workday: workday)
         entries.append(next)
         currentID = next.id
