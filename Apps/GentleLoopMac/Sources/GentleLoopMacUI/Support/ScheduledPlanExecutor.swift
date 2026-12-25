@@ -1045,23 +1045,27 @@ public final class ScheduledPlanExecutor {
     /// person ended early with Focus Now.
     private func markBlockInProgress(_ snapshot: M3DataSnapshot, now: Date) {
         guard let block = blockInProgress() else { return }
-        if endedEarly(block.occurrenceID, in: snapshot) {
+        // A block entered and left at the same instant has no interval, only
+        // its retired point: it was entered all the same.
+        let retired = (try? M3NativeReceiptAuthority.audit(snapshot))?.retiredPoints.map(\.original) ?? []
+        let recorded = snapshot.actualIntervals + retired
+        if endedEarly(block.occurrenceID, in: snapshot, recorded: recorded) {
             resumeSkips = block
             skippedByResume = block
             return
         }
         // Entered once means entered: a Focus left for Away (the screen
         // locked) continues as before, never asked again.
-        guard !snapshot.actualIntervals.contains(where: { $0.plannedOccurrenceID == block.occurrenceID }),
+        guard !recorded.contains(where: { $0.plannedOccurrenceID == block.occurrenceID }),
               snapshot.plannedOccurrences.contains(where: { $0.occurrenceID == block.occurrenceID && $0.startsAt <= now }) else { return }
         reentersByPolicy = block.occurrenceID
     }
 
     /// Focus Now ended this Rest: a Focus outside the plan began inside it.
-    private func endedEarly(_ id: UUID, in snapshot: M3DataSnapshot) -> Bool {
+    private func endedEarly(_ id: UUID, in snapshot: M3DataSnapshot, recorded: [M3ActualInterval]) -> Bool {
         guard let rest = snapshot.plannedOccurrences.first(where: { $0.occurrenceID == id }), rest.kind == .rest,
-              snapshot.actualIntervals.contains(where: { $0.plannedOccurrenceID == id }) else { return false }
-        return snapshot.actualIntervals.contains {
+              recorded.contains(where: { $0.plannedOccurrenceID == id }) else { return false }
+        return recorded.contains {
             $0.kind == .focus && $0.plannedOccurrenceID == nil && $0.startedAt >= rest.startsAt && $0.startedAt < rest.endsAt
         }
     }
