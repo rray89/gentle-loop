@@ -462,7 +462,9 @@ verify_runtime_health() {
 
 launcher_main() {
   SOURCE_COMMIT="$(git -C "$ROOT_DIR" rev-parse HEAD)"
-  BUILD_COUNT="$(git -C "$ROOT_DIR" rev-list --count HEAD)"
+  # Builds made before this repository began were numbered up to the 700s.
+  # Counting on from 1000 keeps every new build above them.
+  BUILD_COUNT="$((1000 + $(git -C "$ROOT_DIR" rev-list --count HEAD)))"
   BUILD_VERSION="$(
     derive_build_version "$SOURCE_COMMIT" "$BUILD_COUNT"
   )"
