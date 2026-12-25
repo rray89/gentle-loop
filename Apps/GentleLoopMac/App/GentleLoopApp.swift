@@ -50,7 +50,6 @@ struct GentleLoopApp: App {
         SystemBreakPresentationMonitor?
     private let scheduledExecutor: ScheduledPlanExecutor?
     init() {
-        var attemptedDataStoreURL: URL?
         do {
             let launchConfiguration = try AppLaunchConfiguration.resolve(
                 arguments: CommandLine.arguments,
@@ -87,51 +86,52 @@ struct GentleLoopApp: App {
                     SystemInterruptionProtectionMonitor()
                 runtimeScheduler = ContinuousRuntimeWakeScheduler()
                 liveDataStoreURL = try executorScope.isolatedDataRoot ?? LiveDataStoreRoot.defaultURL()
-                attemptedDataStoreURL = liveDataStoreURL
             } else {
                 monitor = nil
                 interruptionMonitor = nil
                 runtimeScheduler = nil
                 liveDataStoreURL = nil
             }
-            let bootstrap = try AppBootstrap.make(
-                configuration: launchConfiguration,
-                liveClock: systemClock.read,
-                liveTimeZone: .autoupdatingCurrent,
-                liveDataStoreURL: liveDataStoreURL,
-                liveDeadlinePresence: {
-                    monitor?.deadlinePresence ?? .active
-                },
-                liveObservationPresence: {
-                    monitor?.observationPresence ?? .active
-                },
-                liveSystemIdleDuration: {
-                    SystemInterruptionProtectionMonitor
-                        .systemIdleDuration()
-                },
-                liveProtectionInputs: {
-                    interruptionMonitor?.inputs()
-                        ?? InterruptionProtectionInputs(
-                            frontmostBundleIdentifier: nil,
-                            conditionalContext: nil
-                        )
-                },
-                liveProtectionApplications: {
-                    interruptionMonitor?.runningApplications() ?? []
-                },
-                liveScheduleNotificationScheduler:
-                    launchConfiguration == .live
-                        ? SystemScheduleNotificationScheduler()
+            let bootstrap = try Self.openingData(at: liveDataStoreURL) {
+                try AppBootstrap.make(
+                    configuration: launchConfiguration,
+                    liveClock: systemClock.read,
+                    liveTimeZone: .autoupdatingCurrent,
+                    liveDataStoreURL: liveDataStoreURL,
+                    liveDeadlinePresence: {
+                        monitor?.deadlinePresence ?? .active
+                    },
+                    liveObservationPresence: {
+                        monitor?.observationPresence ?? .active
+                    },
+                    liveSystemIdleDuration: {
+                        SystemInterruptionProtectionMonitor
+                            .systemIdleDuration()
+                    },
+                    liveProtectionInputs: {
+                        interruptionMonitor?.inputs()
+                            ?? InterruptionProtectionInputs(
+                                frontmostBundleIdentifier: nil,
+                                conditionalContext: nil
+                            )
+                    },
+                    liveProtectionApplications: {
+                        interruptionMonitor?.runningApplications() ?? []
+                    },
+                    liveScheduleNotificationScheduler:
+                        launchConfiguration == .live
+                            ? SystemScheduleNotificationScheduler()
+                            : nil,
+                    liveRuntimeScheduler: runtimeScheduler,
+                    // Only an ordinary live launch reads and writes the
+                    // device-local icon preference; fixtures and the Debug
+                    // acceptance root stay volatile.
+                    liveIconPreference: launchConfiguration == .live
+                        ? GentleLoopIconPreference.live()
                         : nil,
-                liveRuntimeScheduler: runtimeScheduler,
-                // Only an ordinary live launch reads and writes the
-                // device-local icon preference; fixtures and the Debug
-                // acceptance root stay volatile.
-                liveIconPreference: launchConfiguration == .live
-                    ? GentleLoopIconPreference.live()
-                    : nil,
-                makeID: UUID.init
-            )
+                    makeID: UUID.init
+                )
+            }
             _store = State(initialValue: bootstrap.store)
             appearanceMonitor = SystemAppearanceMonitor(
                 store: bootstrap.store,
@@ -285,65 +285,105 @@ struct GentleLoopApp: App {
             FileHandle.standardError.write(Data("Gentle Loop launch refused: existing executor could not be verified or activated.\n".utf8))
             Darwin.exit(EXIT_FAILURE)
         } catch {
-            Self.presentBlockedLaunch(
-                error: error,
-                dataStoreURL: attemptedDataStoreURL
-            )
+            // Data that cannot be opened is handled in `openingData`. What
+            // reaches here failed before the data was touched.
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Gentle Loop could not start"
+            alert.informativeText = "Your data has not been opened or changed."
+            alert.addButton(withTitle: "Quit")
+            alert.runModal()
             Darwin.exit(EXIT_FAILURE)
         }
     }
 
-    private static func presentBlockedLaunch(
-        error: any Error,
-        dataStoreURL: URL?
-    ) {
-        if let dataStoreURL, error as? StorageRootAdmissionError == .incompleteFirstSetup {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Gentle Loop’s first setup was interrupted"
-            alert.informativeText = """
-                To start again, quit Gentle Loop and move the entire folder shown below to a safe location in Finder. Keep it in case you need its contents. Open Gentle Loop again to create a fresh data folder.
-
-                \(dataStoreURL.path)
-                """
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Show Folder in Finder and Quit")
-            if alert.runModal() == .alertSecondButtonReturn {
-                NSWorkspace.shared.activateFileViewerSelecting([dataStoreURL])
+    /// Opens the data, and stays on the blocked launch until it opens or the
+    /// person quits. A failed attempt closes what it opened, so trying again
+    /// runs the same checks from the start.
+    private static func openingData(
+        at dataStoreURL: URL?,
+        _ open: () throws -> AppBootstrap
+    ) throws -> AppBootstrap {
+        guard let dataStoreURL else { return try open() }
+        var isRetry = false
+        while true {
+            do {
+                return try open()
+            } catch StorageRootAdmissionError.incompleteFirstSetup {
+                presentInterruptedSetup(dataStoreURL: dataStoreURL)
+                Darwin.exit(EXIT_FAILURE)
+            } catch {
+                guard retriesBlockedLaunch(
+                    error: error, dataStoreURL: dataStoreURL, isRetry: isRetry
+                ) else { Darwin.exit(EXIT_FAILURE) }
+                isRetry = true
             }
-            return
         }
-        let reason: String
-        switch error {
-        case M3DataBootstrapError.authorityUnavailable:
-            reason = "The local data authority could not be verified."
-        case let M3DataBootstrapError.criticalLegacyData(component):
-            reason = "Legacy \(component) data could not be verified."
-        default:
-            reason = "The local data foundation could not be opened safely."
-        }
-        let backupSummary: String
-        if let dataStoreURL,
-           let backups = try? FileManager.default.contentsOfDirectory(
-            at: dataStoreURL.appending(
-                path: "legacy-json-backups",
-                directoryHint: .isDirectory
-            ),
-            includingPropertiesForKeys: nil
-           ), let latest = backups.sorted(by: {
-               $0.lastPathComponent < $1.lastPathComponent
-           }).last {
-            backupSummary = " A verified migration backup remains at \(latest.lastPathComponent)."
-        } else {
-            backupSummary = " Existing source data has not been replaced."
-        }
+    }
+
+    private static func presentInterruptedSetup(dataStoreURL: URL) {
         let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = "Gentle Loop could not start safely"
-        alert.informativeText = reason + backupSummary
-            + " Quit, resolve the local-data problem, then relaunch to retry."
+        alert.alertStyle = .warning
+        alert.messageText = "Gentle Loop’s first setup was interrupted"
+        alert.informativeText = """
+            To start again, quit Gentle Loop and move the entire folder shown below to a safe location in Finder. Keep it in case you need its contents. Open Gentle Loop again to create a fresh data folder.
+
+            \(dataStoreURL.path)
+            """
         alert.addButton(withTitle: "Quit")
-        alert.runModal()
+        alert.addButton(withTitle: "Show Folder in Finder and Quit")
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([dataStoreURL])
+        }
+    }
+
+    /// True to try again, false to quit.
+    private static func retriesBlockedLaunch(
+        error: any Error, dataStoreURL: URL, isRetry: Bool
+    ) -> Bool {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = info?["CFBundleVersion"] as? String ?? "unknown"
+        let report = BlockedLaunchReport(
+            error: error,
+            dataRootURL: dataStoreURL,
+            now: Date(),
+            timeZone: .autoupdatingCurrent,
+            appVersion: "\(version) (\(build))",
+            systemVersion: ProcessInfo.processInfo.operatingSystemVersionString
+        )
+        var note = isRetry ? "Tried again. The data still cannot be opened safely." : nil
+        while true {
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = BlockedLaunchReport.title
+            alert.informativeText = [note, report.message]
+                .compactMap { $0 }.joined(separator: "\n\n")
+            alert.addButton(withTitle: "Try Again")
+            alert.addButton(withTitle: "Save Diagnostics…")
+            alert.addButton(withTitle: "Quit").keyEquivalent = "\u{1b}"
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                return true
+            case .alertSecondButtonReturn:
+                note = saveDiagnostics(report)
+            default:
+                return false
+            }
+        }
+    }
+
+    /// What to say about the save, or nil when the person cancelled it.
+    private static func saveDiagnostics(_ report: BlockedLaunchReport) -> String? {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = BlockedLaunchReport.diagnosticsFilename
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        do {
+            try Data(report.diagnostics.utf8).write(to: url, options: .atomic)
+            return "Diagnostics saved as \(url.lastPathComponent)."
+        } catch {
+            return "The diagnostics could not be saved."
+        }
     }
 
     var body: some Scene {
