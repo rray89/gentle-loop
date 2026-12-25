@@ -243,6 +243,7 @@ public final class CoreDataM3DataRepository:
             let inspectionPin = try admission.attach(using: permit)
             defer { inspectionPin.detached() }
             if exists {
+                try recoverInterruptedWrite(at: storeURL)
                 try requireSingleFileStore(at: storeURL)
                 let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
                     ofType: NSSQLiteStoreType, at: storeURL, options: [NSReadOnlyPersistentStoreOption: true])
@@ -626,6 +627,33 @@ public final class CoreDataM3DataRepository:
         } catch {
             try? repository.shutdownDuringOpening()
             throw error
+        }
+    }
+
+    /// A process killed or a Mac switched off during a write leaves the store's
+    /// rollback journal behind. SQLite puts back the last committed state when
+    /// it next locks the database; a journal it never finished writing has no
+    /// header, was never applied, and is only removed. Called under the
+    /// authority lock, before anything reads the store.
+    private static func recoverInterruptedWrite(at url: URL) throws {
+        let journal = url.path + "-journal"
+        var info = stat()
+        guard lstat(journal, &info) == 0 else { return }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+              ["-wal", "-shm"].allSatisfy({ !FileManager.default.fileExists(atPath: url.path + $0) }) else {
+            throw M3DataRepositoryError.storeUnavailable
+        }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              sqlite3_exec(database, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK else {
+            throw M3DataRepositoryError.storeUnavailable
+        }
+        // SQLite removed any journal it applied. This lock excludes every
+        // writer, so one that remains belongs to no transaction.
+        if lstat(journal, &info) == 0, unlink(journal) != 0 { throw M3DataRepositoryError.storeUnavailable }
+        guard sqlite3_exec(database, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+            throw M3DataRepositoryError.storeUnavailable
         }
     }
 

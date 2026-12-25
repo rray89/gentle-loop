@@ -787,6 +787,7 @@ final class M3IsolatedLegacyHandover {
             return 0
         }
         try finishRetirements(in: parent)
+        try discardUnfinishedCreation(in: parent)
         guard let cutoff else {
             try sweepRetired(in: parent)
             return 0
@@ -953,6 +954,40 @@ final class M3IsolatedLegacyHandover {
                   lstat(root.appending(path: retiringHistoryLink).path, &info) == 0,
                   info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid() else { continue }
             try removeRetiring(suffix, in: parent)
+        }
+    }
+
+    /// `open` was killed while it created the latest run: its folder exists but
+    /// its creation never finished, so no session ever began in it and it holds
+    /// no records. It leaves the calendar, and the next `open` creates the run
+    /// again. Any other incomplete pair is left for the ordinary checks to refuse.
+    private static func discardUnfinishedCreation(in parent: URL) throws {
+        guard let run = try runNames(in: parent).runs.last else { return }
+        func missing(_ url: URL) -> Bool {
+            var info = stat()
+            return lstat(url.path, &info) != 0 && errno == ENOENT
+        }
+        let root = run.dayURL(in: parent)
+        let unlinked = missing(run.linkURL(in: parent))
+        // The store is created before the link, so with neither there is nothing to keep.
+        guard unlinked && missing(root.appending(path: M3DataBootstrap.storeFilename)) || creationIsUnfinished(root) else { return }
+        if unlinked { try removeRetiring(run.suffix, in: parent) } else { try retire(run.suffix, in: parent) }
+    }
+
+    /// Only an application join tells an unfinished creation from another
+    /// pending operation. It needs the run's owner lock, so it is tried only
+    /// after the shared join refused; a run in use is ready and passes that one.
+    private static func creationIsUnfinished(_ root: URL) -> Bool {
+        do {
+            try StorageRootAdmission.join(at: root, role: .command)?.close()
+            return false
+        } catch StorageRootAdmissionError.pending {
+            do { try StorageRootAdmission.join(at: root, role: .application)?.close() }
+            catch StorageRootAdmissionError.incompleteFirstSetup { return true }
+            catch {}
+            return false
+        } catch {
+            return false
         }
     }
 

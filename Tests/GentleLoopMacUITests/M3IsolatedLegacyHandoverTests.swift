@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import SQLite3
 import Testing
 import GentleLoopCore
 @testable import GentleLoopMacUI
@@ -92,6 +93,87 @@ struct M3IsolatedLegacyHandoverTests {
             _ = try M3IsolatedLegacyHandover.latest(executor: f.admission, source: f.repository)
         }
         #expect(!FileManager.default.fileExists(atPath: root.appending(path: "native-day-" + f.first.storageKey).path))
+    }
+
+    @Test("A run killed while it was being created is discarded, and the day opens again", arguments: ["folder", "store", "link"])
+    func unfinishedCreation(killedAfter stage: String) throws {
+        let f = try NativeSessionFixture()
+        defer { f.close() }
+        try writeLegacy(f)
+        let parent = f.admission.calendarDirectory
+        let day = parent.appending(path: "native-day-" + f.first.storageKey, directoryHint: .isDirectory)
+        if stage == "folder" {
+            try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        } else {
+            let creating = try #require(try StorageRootAdmission.join(at: day, role: .application))
+            try CoreDataM3DataRepository.open(
+                storeURL: day.appending(path: M3DataBootstrap.storeFilename), admission: creating).shutdown()
+            try creating.close()
+            if stage == "link" {
+                try Data("{".utf8).write(to: parent.appending(path: "native-link-" + f.first.storageKey + ".json"))
+            }
+        }
+        let run = try open(f)
+        #expect(run.generation == 0)
+        _ = try run.owner.beginOrRecover()
+        try run.shutdown()
+        #expect(try latest(f)?.status == .running)
+        #expect(try !names(f).contains { $0.hasPrefix("retired-history-") })
+    }
+
+    @Test("A finished run that lost its link is still refused and kept")
+    func missingLink() throws {
+        let f = try NativeSessionFixture()
+        defer { f.close() }
+        try writeLegacy(f)
+        let run = try open(f)
+        _ = try run.owner.beginOrRecover()
+        try run.shutdown()
+        try FileManager.default.removeItem(
+            at: f.admission.calendarDirectory.appending(path: "native-link-" + f.first.storageKey + ".json"))
+        #expect(throws: M3IsolatedHandoverError.invalidPredecessor) { _ = try open(f) }
+        #expect(FileManager.default.fileExists(atPath: run.repository.storeURL.path))
+    }
+
+    /// Leaves a closed store as a kill during a write does: with a journal that
+    /// was never finished, or with half of the write already in the database.
+    private func interruptWrite(_ store: URL, applied: Bool) throws {
+        let journal = URL(fileURLWithPath: store.path + "-journal")
+        guard applied else { return try Data(count: 33_344).write(to: journal) }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        try #require(sqlite3_open_v2(store.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        let update = "BEGIN; UPDATE ZM3STOREMETADATA SET Z_OPT = Z_OPT + 1000"
+        try #require(sqlite3_exec(database, update, nil, nil, nil) == SQLITE_OK)
+        try #require(sqlite3_db_cacheflush(database) == SQLITE_OK)
+        let torn = try (Data(contentsOf: store), Data(contentsOf: journal))
+        try #require(sqlite3_exec(database, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        try #require(torn.0 != Data(contentsOf: store))
+        try torn.0.write(to: store)
+        try torn.1.write(to: journal)
+    }
+
+    @Test("A write interrupted by a kill is rolled back when the calendar or a day is next opened", arguments: [false, true])
+    func interruptedWrite(applied: Bool) throws {
+        let f = try NativeSessionFixture()
+        defer { f.close() }
+        try writeLegacy(f)
+        let run = try open(f)
+        let begun = try run.owner.beginOrRecover()
+        try run.shutdown()
+        let calendar = try f.repository.loadSnapshot()
+        try f.repository.shutdown()
+        let stores = [f.repository.storeURL, run.repository.storeURL]
+        let bytes = try stores.map { try Data(contentsOf: $0) }
+        for store in stores { try interruptWrite(store, applied: applied) }
+
+        try f.reopen()
+        #expect(try f.repository.loadSnapshot() == calendar)
+        #expect(try latest(f)?.snapshot == begun.snapshot)
+        for (store, before) in zip(stores, bytes) {
+            #expect(try Data(contentsOf: store) == before)
+            #expect(!FileManager.default.fileExists(atPath: store.path + "-journal"))
+        }
     }
 
     @Test("Origin rejects a changed successor plan and the next date rejects a still-running journal")
