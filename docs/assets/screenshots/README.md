@@ -17,11 +17,11 @@ the app as built, with fictional demo data. They are not design mockups.
 
 ## How they were taken
 
-- Build: Debug build of the standard edition, made shortly before the source
-  was published, run on a new, empty data folder after first-run setup.
+- Build: Debug builds of the standard edition from 25 December 2026, run on
+  new, empty data folders after first-run setup.
 - Data: invented Focus and Rest blocks, added for these screenshots.
-- Clock: the app ran with its time zone set to `Asia/Bangkok`, so the captures
-  fall in an afternoon. Schedule shows that zone under its title.
+- Clock: for the Schedule captures the app ran with its time zone set to
+  `Asia/Bangkok`, which Schedule shows under its title.
 - Capture: one window at a time with the macOS `screencapture` tool.
 - Processing: converted to sRGB and metadata removed. The main window and
   Settings are scaled to one pixel per point. The break screen is scaled to
@@ -30,13 +30,10 @@ the app as built, with fictional demo data. They are not design mockups.
 
 ## What to know when reading them
 
-- Today is shown on the first day of a new data folder. The “Observed” lane
-  reads “Unknown” from the start of the Workday, and the totals count the
-  whole elapsed Workday as Unknown with no active use. The app was driven by
-  automation for these captures. Why no active use was counted was not
-  looked into.
-- The menu-bar panel was captured at night, with macOS set to change its
-  appearance automatically, and the panel was dark. The app's own Appearance
-  setting was Light at that moment.
+- The Today captures were taken a minute or two into the Workday, so the
+  “Actual” lane is almost empty.
+- The menu-bar panel counts the time before the app first ran that day as
+  Unknown. The app was driven by automation for these captures, and its
+  totals show no active use. Why was not looked into.
 - Not captured: the menu-bar panel row that switches a Rest in progress
   between On-screen and Off-screen.
