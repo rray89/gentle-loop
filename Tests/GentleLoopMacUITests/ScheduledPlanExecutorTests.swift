@@ -668,6 +668,75 @@ struct ScheduledPlanExecutorTests {
         await h.close()
     }
 
+    private func relaunch(_ h: ExecutorHarness, atMinute minute: Int) async throws {
+        h.runner.shutdown()
+        await h.store.prepareForOrderlyShutdown()
+        try await h.advance(toMinute: minute)
+        try await h.openStore()
+        h.makeRunner()
+        h.runner.start()
+    }
+
+    @Test("An Ask left unanswered at a quit is asked again after the relaunch, never started silently")
+    func unansweredAskIsAskedAgainAfterRelaunch() async throws {
+        let h = try ExecutorHarness()
+        let asked = UUID()
+        // The next block's own policy is already the run's when it closes.
+        try await h.setUp([focus(540, 600, id: asked), focus(600, 660, policy: .automatic)], mode: .askFirst)
+        try await h.advance(toMinute: 530)
+        h.makeRunner()
+        h.runner.start()
+        try await h.advance(toMinute: 540)
+        #expect(h.runner.pending?.occurrenceID == asked)
+
+        try await relaunch(h, atMinute: 543)
+        #expect(h.runner.phaseForTesting == .running)
+        #expect(h.runner.pending?.occurrenceID == asked)
+        #expect(h.presenter.visible?.kind == .askToStart)
+        #expect(try !h.runSnapshot().actualIntervals.contains { $0.plannedOccurrenceID == asked })
+        await h.presenter.click(start: true)
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.plannedOccurrenceID == asked)
+
+        // Started, it goes on after another relaunch without a new Ask.
+        let asks = h.presenter.asks.count
+        try await relaunch(h, atMinute: 550)
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.plannedOccurrenceID == asked)
+        #expect(h.presenter.asks.count == asks)
+        await h.close()
+    }
+
+    @Test("After Focus Now ends a Rest early, a relaunch or a plan edit keeps the day running and does not reopen that Rest",
+          arguments: [true, false])
+    func focusNowSurvivesReopening(relaunches: Bool) async throws {
+        let h = try ExecutorHarness()
+        let ended = UUID(), next = UUID()
+        try await h.setUp([focus(540, 600), rest(600, 640, id: ended), focus(640, 700, id: next)], mode: .automatic)
+        try await h.advance(toMinute: 530)
+        h.makeRunner()
+        h.runner.start()
+        try await h.advance(toMinute: 610)
+        let producer = try #require(h.runner.producer)
+        let controls = try #require(try producer.askRestControls())
+        try producer.restAction(.focusNow(token: controls.token))
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.kind == .focus)
+        let screens = h.windows.opened.count
+
+        if relaunches {
+            try await relaunch(h, atMinute: 615)
+        } else {
+            try h.editPlan { $0.map { $0.id == next ? focus(640, 690, id: next) : $0 } }
+            try await h.advance(toMinute: 615)
+        }
+        #expect(h.runner.phaseForTesting == .running)
+        #expect(h.runner.statusSource.status == .running)
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.kind == .idle)
+        #expect(h.windows.opened.count == screens)
+
+        try await h.advance(toMinute: 640)
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.plannedOccurrenceID == next)
+        await h.close()
+    }
+
     @Test("After today's workday the next workday follows without a relaunch")
     func followsNextWorkday() async throws {
         let h = try ExecutorHarness()

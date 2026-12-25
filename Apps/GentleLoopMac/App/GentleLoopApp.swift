@@ -307,6 +307,9 @@ struct GentleLoopApp: App {
     /// Opens the data, and stays on the blocked launch until it opens or the
     /// person quits. A failed attempt closes what it opened, so trying again
     /// runs the same checks from the start.
+    ///
+    /// An alert shown this early leaves the app without working windows, panel
+    /// or prompt cards, so once the data opens the app opens afresh.
     private static func openingData(
         at dataStoreURL: URL?,
         _ open: () throws -> AppBootstrap
@@ -315,7 +318,9 @@ struct GentleLoopApp: App {
         var isRetry = false
         while true {
             do {
-                return try open()
+                let bootstrap = try open()
+                guard isRetry else { return bootstrap }
+                reopenAfterExit()
             } catch StorageRootAdmissionError.incompleteFirstSetup {
                 presentInterruptedSetup(dataStoreURL: dataStoreURL)
                 Darwin.exit(EXIT_FAILURE)
@@ -326,6 +331,27 @@ struct GentleLoopApp: App {
                 isRetry = true
             }
         }
+    }
+
+    /// Quits, and opens this same app again once this process has gone: until
+    /// then it holds the data.
+    private static func reopenAfterExit() -> Never {
+        let helper = Process()
+        helper.executableURL = URL(filePath: "/bin/sh")
+        helper.arguments = [
+            "-c",
+            #"while /bin/kill -0 "$0" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -n "$@""#,
+            String(ProcessInfo.processInfo.processIdentifier),
+            Bundle.main.bundleURL.path, "--args",
+        ] + CommandLine.arguments.dropFirst()
+        do { try helper.run() } catch {
+            let alert = NSAlert()
+            alert.messageText = "Your data can be opened again"
+            alert.informativeText = "Quit and open Gentle Loop again to continue."
+            alert.addButton(withTitle: "Quit")
+            alert.runModal()
+        }
+        Darwin.exit(EXIT_SUCCESS)
     }
 
     private static func presentInterruptedSetup(dataStoreURL: URL) {

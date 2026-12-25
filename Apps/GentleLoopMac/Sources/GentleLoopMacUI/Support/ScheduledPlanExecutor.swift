@@ -306,6 +306,7 @@ public final class ScheduledPlanExecutor {
                 // A previous launch wrote this day's origin, then stopped before enrolling the display.
                 try waitForNextDay(after: M3FollowingWorkdayTerminal.read(previous.snapshot), resuming: origin)
             } else {
+                if let prior { try carryBlockInProgress(from: prior) }
                 try activateDay()
             }
         } catch let rest as M3FollowingWorkdayCoordinator.RestInProgress {
@@ -324,6 +325,25 @@ public final class ScheduledPlanExecutor {
         } catch {
             closeDay()
             fail((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+        }
+    }
+
+    /// Opening again inside a block (a relaunch, say): what today's latest run
+    /// had done about it holds. A Rest the person ended early, or a block
+    /// skipped on resume, is not entered again, and the run opens now rather
+    /// than at that block's end. A block whose Ask was never answered is
+    /// entered by its own policy, so Ask First asks again.
+    private func carryBlockInProgress(from prior: M3IsolatedLegacyHandover.PriorDay) throws {
+        guard resumeSkips == nil, reentersByPolicy == nil, handoverAt == nil,
+              prior.status != .unstarted, let zone = prior.anchor,
+              prior.day == WorkdayCalendar.date(at: clock().wallTime, in: zone),
+              let block = blockInProgress(),
+              let audit = try M3NativeReceiptAuthority.audit(prior.snapshot), audit.latest.lifecycleState != nil else { return }
+        if audit.context.startupSkippedOccurrenceID == block.occurrenceID {
+            resumeSkips = block
+            skippedByResume = block
+        } else {
+            markBlockInProgress(prior.snapshot, now: clock().wallTime)
         }
     }
 
@@ -441,7 +461,9 @@ public final class ScheduledPlanExecutor {
         }
         guard presence.observationPresence == .active else { throw StartError.displayUnavailable }
         let day = try M3IsolatedLegacyHandover.open(executor: executor, source: source,
-            at: reading, readClock: clock, delegated: true)
+            at: reading, readClock: clock, delegated: true,
+            // Only a run's first policy save leaves a block to policy entry.
+            startingNewRun: entered != nil && entered == reentersByPolicy)
         lease = day
         let prior = try M3NativeReceiptAuthority.audit(day.repository.loadSnapshot())
         if let expected {
@@ -993,7 +1015,7 @@ public final class ScheduledPlanExecutor {
         guard let (snapshot, audit) = current else {
             // Not interactive (the screen is locked, say): the run reopens
             // now, and a block it never entered is still entered by policy.
-            if let snapshot = try? lease.repository.loadSnapshot() { markUnenteredBlock(snapshot, now: now) }
+            if let snapshot = try? lease.repository.loadSnapshot() { markBlockInProgress(snapshot, now: now) }
             resegmentNow()
             return
         }
@@ -1011,7 +1033,7 @@ public final class ScheduledPlanExecutor {
             }
             return
         }
-        markUnenteredBlock(snapshot, now: now)
+        markBlockInProgress(snapshot, now: now)
         resegmentNow()
     }
 
@@ -1019,14 +1041,29 @@ public final class ScheduledPlanExecutor {
     /// skipped or went unanswered) is entered by the next run through its
     /// own start policy: a changed plan, such as a new end for that Focus,
     /// asks again under Ask First and never starts it silently. A block
-    /// Resume today skipped stays skipped.
-    private func markUnenteredBlock(_ snapshot: M3DataSnapshot, now: Date) {
-        guard let block = blockInProgress(),
-              // Entered once means entered: a Focus left for Away (the
-              // screen locked) continues as before, never asked again.
-              !snapshot.actualIntervals.contains(where: { $0.plannedOccurrenceID == block.occurrenceID }),
+    /// Resume today skipped stays skipped, and so does the rest of a Rest the
+    /// person ended early with Focus Now.
+    private func markBlockInProgress(_ snapshot: M3DataSnapshot, now: Date) {
+        guard let block = blockInProgress() else { return }
+        if endedEarly(block.occurrenceID, in: snapshot) {
+            resumeSkips = block
+            skippedByResume = block
+            return
+        }
+        // Entered once means entered: a Focus left for Away (the screen
+        // locked) continues as before, never asked again.
+        guard !snapshot.actualIntervals.contains(where: { $0.plannedOccurrenceID == block.occurrenceID }),
               snapshot.plannedOccurrences.contains(where: { $0.occurrenceID == block.occurrenceID && $0.startsAt <= now }) else { return }
         reentersByPolicy = block.occurrenceID
+    }
+
+    /// Focus Now ended this Rest: a Focus outside the plan began inside it.
+    private func endedEarly(_ id: UUID, in snapshot: M3DataSnapshot) -> Bool {
+        guard let rest = snapshot.plannedOccurrences.first(where: { $0.occurrenceID == id }), rest.kind == .rest,
+              snapshot.actualIntervals.contains(where: { $0.plannedOccurrenceID == id }) else { return false }
+        return snapshot.actualIntervals.contains {
+            $0.kind == .focus && $0.plannedOccurrenceID == nil && $0.startedAt >= rest.startsAt && $0.startedAt < rest.endsAt
+        }
     }
 
     /// While the block Resume today skipped is still in progress in the
@@ -1364,6 +1401,8 @@ public final class ScheduledPlanExecutor {
         case .startPending, .skipPending:
             guard let pending, let asked = action.token.pending, asked.generationID == pending.generationID,
                   asked.occurrenceID == pending.occurrenceID, asked.revision == pending.revision else { return }
+            // Answered here, the card leaves now, not once the record is written.
+            if let askPromptID { dismissPrompt(id: askPromptID) }
             respond(action.intent == .startPending ? .start(pending) : .skip(pending))
         case .onScreenRest, .offScreenRest:
             let target: ScheduledRestPresentationMode = action.intent == .onScreenRest ? .onScreen : .offScreen

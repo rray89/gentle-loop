@@ -372,9 +372,12 @@ final class M3IsolatedLegacyHandover {
     /// running session does not refuse the start, and a later calendar change
     /// is only recorded as stale (`executionIsStale`), so the run continues
     /// until the planner closes it at a safe point and opens the next run.
+    ///
+    /// `startingNewRun`: today's latest run is not resumed even if the calendar
+    /// is unchanged; the day's next run starts.
     static func open(executor: M3ProductionExecutorAdmission, source: CoreDataM3DataRepository,
                      at reading: ClockReading, readClock: @escaping @MainActor () -> ClockReading,
-                     delegated: Bool = false) throws -> M3IsolatedLegacyHandover {
+                     delegated: Bool = false, startingNewRun: Bool = false) throws -> M3IsolatedLegacyHandover {
         let reservation = try executor.reserveIsolatedCalendar(source: source)
         do {
             guard let admission = source.rootAdmission else { throw M3NativeSessionError.invalidAuthority }
@@ -398,7 +401,7 @@ final class M3IsolatedLegacyHandover {
                           prior.day.storageKey == baseline.day || prior.status.isClosed
                     else { throw M3IsolatedHandoverError.invalidPredecessor }
                     if prior.day.storageKey == baseline.day {
-                        let unchanged = prior.projection == baseline.projection
+                        let unchanged = prior.projection == baseline.projection && !startingNewRun
                         switch prior.status {
                         case .running where !unchanged:
                             try recordAbandonment(RunName(key: baseline.day, generation: prior.generation),
