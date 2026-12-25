@@ -260,6 +260,86 @@ struct M3ScheduledHistoryReaderTests {
             executingRun: { h.runner?.executingRun })
     }
 
+    /// As the app store makes it, with the time reminders were paused.
+    private func pausingReader(_ h: ExecutorHarness, cutoff: Date? = nil) throws -> M3ScheduledHistoryReader {
+        M3ScheduledHistoryReader(calendarDirectory: h.admission.calendarDirectory,
+            calendar: try #require(h.store.scheduledExecutionRepository?.rootAdmission?.stamp), historyCutoff: { cutoff },
+            executingRun: { h.runner?.executingRun },
+            pauses: { h.store.remindersPause.log.intervals(observedAt: $0) })
+    }
+
+    @Test("Paused time is Idle with its reason, Away while locked; what the runs recorded around it stays",
+          arguments: [false, true])
+    func pausedTimeIsIdle(planChanges: Bool) async throws {
+        let h = try ExecutorHarness()
+        try await h.setUp([block(.focus, 540, 600), block(.rest, 600, 615), block(.focus, 615, 660), block(.rest, 700, 710)],
+                          mode: .automatic)
+        try await h.advance(toMinute: 530)
+        let display = LockableDisplay(locked: false)
+        h.makeRunner(display: display)
+        h.runner.start()
+        try await h.advance(toMinute: 550)
+        h.store.remindersPause.pauseToday()
+        try await h.advance(toMinute: 620)
+        // Not resumed yet: the paused time is already shown.
+        let paused = try #require(try pausingReader(h).day(h.day.storageKey, observedAt: h.clock.now))
+        #expect(paused.duration(of: .focus) == 60 * 60 && paused.remindersPausedDuration == 20 * 60)
+        #expect(paused.intervals.last?.isOpen == true && !paused.isIncomplete)
+        display.lockNow()
+        await display.monitor?.waitForPendingPresenceBoundaries()
+        try await h.advance(toMinute: 630)
+        display.unlock()
+        await display.monitor?.waitForPendingPresenceBoundaries()
+        if planChanges {
+            // The next run is a new one, which records nothing of the pause.
+            try h.editPlan { $0.map { $0.startMinute == 700 ? .init(id: $0.id, kind: .rest, startMinute: 700, endMinute: 715,
+                                                                    note: "", startPolicyOverride: nil) : $0 } }
+        }
+        try await h.advance(toMinute: 640)
+        h.store.remindersPause.resumeToday()
+        try await h.advance(toMinute: 650)
+
+        let day = try #require(try pausingReader(h).day(h.day.storageKey, observedAt: h.clock.now))
+        let shown = "\(day.intervals.map { ($0.kind, $0.start, $0.end, $0.remindersPaused) })"
+        #expect(day.duration(of: .focus) == 60 * 60, "\(shown)")
+        #expect(day.remindersPausedDuration == 30 * 60, "\(shown)")
+        #expect(day.duration(of: .away) == 10 * 60, "\(shown)")
+        #expect(day.duration(of: .unavailable) == 0 && day.duration(of: .unknown) == 0, "\(shown)")
+        // The rest of the block Resume skipped is ordinary Idle.
+        #expect(day.duration(of: .idle) == 40 * 60, "\(shown)")
+        #expect(day.trackedDuration == 110 * 60, "\(shown)")
+        // Clear History hides what ended before its cutoff.
+        let cleared = try pausingReader(h, cutoff: try h.instant(640)).day(h.day.storageKey, observedAt: h.clock.now)
+        #expect(cleared?.remindersPausedDuration == 0)
+        await h.close()
+    }
+
+    @Test("Quitting during a pause is Unavailable until the app is open again; the day needs no resume to be shown")
+    func quitWhilePaused() async throws {
+        let h = try ExecutorHarness()
+        try await h.setUp([block(.focus, 600, 660)], mode: .automatic)
+        // Paused before the workday starts at 540: no run records the day.
+        try await h.advance(toMinute: 530)
+        h.store.remindersPause.pauseToday()
+        h.makeRunner()
+        h.runner.start()
+        #expect(h.runner.phaseForTesting == .paused)
+        try await h.advance(toMinute: 560)
+        h.runner.shutdown()
+        try await h.advance(toMinute: 580)
+        h.makeRunner()
+        h.runner.start()
+        try await h.advance(toMinute: 610)
+        let day = try #require(try pausingReader(h).day(h.day.storageKey, observedAt: h.clock.now))
+        #expect(day.intervals.map(\.kind) == [.idle, .unavailable, .idle])
+        #expect(day.remindersPausedDuration == 50 * 60 && day.duration(of: .unavailable) == 20 * 60)
+        #expect(day.workdayStart == (try h.instant(540)))
+        // Reset Gentle Loop removes the record with the pause.
+        h.store.remindersPause.resetToDefault()
+        #expect(h.store.remindersPause.log.entries.isEmpty)
+        await h.close()
+    }
+
     /// Test-only: the app is force-quit. Its run records no exit; the run's
     /// store is detached, which drops its owner lock, and nothing of the old
     /// executor acts again.

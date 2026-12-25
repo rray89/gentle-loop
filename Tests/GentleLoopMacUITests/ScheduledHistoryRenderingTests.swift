@@ -13,7 +13,8 @@ import GentleLoopCore
 final class ScheduledHistoryRenderingTests: XCTestCase {
     func testInsightsShowsAScheduledDaysRecordedTotals() async throws {
         let record = ScheduledHistoryDayViewState(
-            focusDuration: 3600, restDuration: 600, idleDuration: 1800, awayDuration: 1200,
+            focusDuration: 3600, restDuration: 600, idleDuration: 1800,
+            remindersPausedDuration: 2400, awayDuration: 1200,
             unavailableDuration: 0, unknownDuration: 0, isIncomplete: true)
         let day = HistoryDayViewState(localDayKey: "2026-07-29", localDate: Date(timeIntervalSince1970: 1_785_340_800),
                                       availability: .recorded, insights: [], scheduledRecord: record)
@@ -21,7 +22,7 @@ final class ScheduledHistoryRenderingTests: XCTestCase {
                                       timeZoneIdentifier: "America/Vancouver", retentionPolicy: .forever)
         let bitmap = try await render(state)
         let text = try recognizedText(bitmap).filter { !$0.isWhitespace }
-        for expected in ["Scheduledbreaksrecord", "Focus1h", "Rest10m", "Idle30m", "Away20m", "Unavailable0m",
+        for expected in ["Scheduledbreaksrecord", "Focus1h", "Rest10m", "Idle30m", "reminderspaused40m", "Away20m", "Unavailable0m",
                          "maybeincomplete", "2h"] {
             XCTAssertTrue(text.contains(expected), "Visible \(expected); OCR: \(text)")
         }

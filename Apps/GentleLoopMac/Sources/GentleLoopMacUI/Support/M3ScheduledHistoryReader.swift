@@ -12,8 +12,11 @@ struct M3ScheduledHistoryInterval: Equatable, Sendable {
     /// shown up to the time it was read, or to where the run will close it
     /// (its kernel boundary, a pause or a handoff) if that came first.
     let isOpen: Bool
-    /// The day's run that recorded it.
+    /// The day's run that recorded it; 0 for time recorded while reminders
+    /// were paused, when no run was open.
     let generation: Int
+    /// Idle because reminders were paused for the day, not a gap in the plan.
+    var remindersPaused = false
 }
 
 /// The run the scheduled executor in this process is carrying on now: open,
@@ -60,6 +63,11 @@ struct M3ScheduledHistoryDay: Equatable, Sendable {
         intervals.filter { $0.kind == kind }.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
     }
 
+    /// The part of Idle for which reminders were paused.
+    var remindersPausedDuration: TimeInterval {
+        intervals.filter(\.remindersPaused).reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
+    }
+
     var trackedDuration: TimeInterval {
         intervals.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
     }
@@ -93,6 +101,8 @@ final class M3ScheduledHistoryReader {
     private let historyCutoff: @MainActor () throws -> Date?
     /// The run the executor in this process is carrying on now, if any.
     private let executingRun: @MainActor () -> M3ScheduledExecutingRun?
+    /// The time reminders were paused, as of a moment.
+    private let pauses: @MainActor (Date) -> [RemindersPauseInterval]
     private var cache: [String: CachedRun] = [:]
 
     private struct FileKey: Equatable {
@@ -157,19 +167,21 @@ final class M3ScheduledHistoryReader {
 
     init(calendarDirectory: URL, calendar: StorageRootStamp?,
          historyCutoff: @escaping @MainActor () throws -> Date?,
-         executingRun: @escaping @MainActor () -> M3ScheduledExecutingRun?) {
+         executingRun: @escaping @MainActor () -> M3ScheduledExecutingRun?,
+         pauses: @escaping @MainActor (Date) -> [RemindersPauseInterval] = { _ in [] }) {
         self.calendarDirectory = calendarDirectory
         self.calendar = calendar
         self.historyCutoff = historyCutoff
         self.executingRun = executingRun
+        self.pauses = pauses
     }
 
-    /// The local days, by storage key, with a linked run or a record of one.
+    /// The local days, by storage key, with a linked run, a record of one or paused time.
     func recordedDayKeys() -> Set<String> {
         let runs = linkedRuns()
         return Set(runs.map(\.key)).union(runs.compactMap(record(of:)).flatMap {
             $0.intervals.compactMap { $0.workdaySnapshot?.localDayKey }
-        })
+        }).union(pauses(.distantPast).map(\.dayKey))
     }
 
     func day(_ key: String, observedAt now: Date) -> M3ScheduledHistoryDay? {
@@ -190,10 +202,44 @@ final class M3ScheduledHistoryReader {
         let linked = linkedRuns()
         let floor = linked.map(\.key).filter { $0 < first }.max()
         let runs = linked.filter { run in run.key <= last && floor.map { run.key >= $0 } ?? true }
-        guard !runs.isEmpty else { return [:] }
+        let paused = pauses(now).filter { wanted.contains($0.dayKey) }
+        guard !runs.isEmpty || !paused.isEmpty else { return [:] }
         let cutoff: Date?
         do { cutoff = try historyCutoff() } catch { return [:] }
-        return read(wanted, runs: runs, cutoff: cutoff, executing: executingRun(), now: now)
+        let recorded = runs.isEmpty ? [:]
+            : read(wanted, runs: runs, cutoff: cutoff, executing: executingRun(), now: now)
+        return Self.adding(paused, to: recorded, cutoff: cutoff, now: now)
+    }
+
+    /// Adds the time reminders were paused. A run records none of it: it
+    /// closed before, and the next one can only record that it was not there
+    /// (Unavailable or Unknown). The pause's own record takes that place;
+    /// anything else a run recorded is kept.
+    private static func adding(_ pauses: [RemindersPauseInterval], to days: [String: M3ScheduledHistoryDay],
+                               cutoff: Date?, now: Date) -> [String: M3ScheduledHistoryDay] {
+        var result = days
+        for (key, entries) in Dictionary(grouping: pauses, by: \.dayKey) {
+            let shown = entries.compactMap { entry -> M3ScheduledHistoryInterval? in
+                let isCurrent = entry.state == .open && entry.end >= now
+                if !isCurrent, let cutoff, entry.end <= cutoff { return nil }
+                let start = max(entry.start, entry.workday.start), end = min(entry.end, entry.workday.end, now)
+                guard start < end else { return nil }
+                return .init(executionID: entry.id, kind: entry.kind, start: start, end: end,
+                             isOpen: isCurrent && end == now, generation: 0, remindersPaused: entry.kind == .idle)
+            }
+            guard !shown.isEmpty else { continue }
+            let day = days[key]
+            let gaps = (day?.intervals ?? []).filter { $0.kind == .unavailable || $0.kind == .unknown }
+            let kept = (day?.intervals ?? []).filter { $0.kind != .unavailable && $0.kind != .unknown }
+            let added = shown.flatMap { subtracting(kept, from: $0) }
+            let intervals = kept + added + gaps.flatMap { subtracting(added, from: $0) }
+            result[key] = .init(dayKey: key, intervals: intervals.sorted { $0.start < $1.start },
+                workdayStart: entries.map(\.workday.start).reduce(day?.workdayStart) { min($0 ?? $1, $1) },
+                workdayEnd: entries.map(\.workday.end).reduce(day?.workdayEnd) { max($0 ?? $1, $1) },
+                unreadableRunCount: day?.unreadableRunCount ?? 0,
+                omittedOpenIntervalCount: day?.omittedOpenIntervalCount ?? 0)
+        }
+        return result
     }
 
     // MARK: - Runs
@@ -302,7 +348,8 @@ final class M3ScheduledHistoryReader {
         }
         return pieces.map {
             .init(executionID: candidate.executionID, kind: candidate.kind, start: $0.0, end: $0.1,
-                  isOpen: candidate.isOpen && $0.1 == candidate.end, generation: candidate.generation)
+                  isOpen: candidate.isOpen && $0.1 == candidate.end, generation: candidate.generation,
+                  remindersPaused: candidate.remindersPaused)
         }
     }
 

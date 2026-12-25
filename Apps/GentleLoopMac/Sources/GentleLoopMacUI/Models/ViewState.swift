@@ -360,7 +360,10 @@ public struct HistoryDayViewState:
 public struct ScheduledHistoryDayViewState: Equatable, Sendable {
     public let focusDuration: TimeInterval
     public let restDuration: TimeInterval
+    /// Idle without the time reminders were paused.
     public let idleDuration: TimeInterval
+    /// Idle because reminders were paused for the day.
+    public let remindersPausedDuration: TimeInterval
     public let awayDuration: TimeInterval
     public let unavailableDuration: TimeInterval
     public let unknownDuration: TimeInterval
@@ -368,7 +371,7 @@ public struct ScheduledHistoryDayViewState: Equatable, Sendable {
     public let isIncomplete: Bool
 
     public var trackedDuration: TimeInterval {
-        focusDuration + restDuration + idleDuration + awayDuration
+        focusDuration + restDuration + idleDuration + remindersPausedDuration + awayDuration
             + unavailableDuration + unknownDuration
     }
 
@@ -376,6 +379,7 @@ public struct ScheduledHistoryDayViewState: Equatable, Sendable {
         focusDuration: TimeInterval,
         restDuration: TimeInterval,
         idleDuration: TimeInterval,
+        remindersPausedDuration: TimeInterval = 0,
         awayDuration: TimeInterval,
         unavailableDuration: TimeInterval,
         unknownDuration: TimeInterval,
@@ -384,6 +388,7 @@ public struct ScheduledHistoryDayViewState: Equatable, Sendable {
         self.focusDuration = focusDuration
         self.restDuration = restDuration
         self.idleDuration = idleDuration
+        self.remindersPausedDuration = remindersPausedDuration
         self.awayDuration = awayDuration
         self.unavailableDuration = unavailableDuration
         self.unknownDuration = unknownDuration

@@ -55,6 +55,9 @@ public final class RemindersPausedTodayStore {
 
     /// The most recent saved pause, which may belong to an earlier day.
     public private(set) var pause: RemindersPausedForDay?
+    /// What the paused time was, for Today and History.
+    @ObservationIgnored
+    let log: RemindersPauseLog
 
     @ObservationIgnored
     private let save: (Data) -> Void
@@ -74,8 +77,10 @@ public final class RemindersPausedTodayStore {
         save: @escaping (Data) -> Void,
         remove: @escaping () -> Void,
         now: @escaping () -> Date = Date.init,
-        dayTimeZone: @escaping () -> TimeZone = { .autoupdatingCurrent }
+        dayTimeZone: @escaping () -> TimeZone = { .autoupdatingCurrent },
+        log: RemindersPauseLog? = nil
     ) {
+        self.log = log ?? .volatile()
         pause = load().flatMap { try? JSONDecoder().decode(RemindersPausedForDay.self, from: $0) }
         self.save = save
         self.remove = remove
@@ -92,7 +97,8 @@ public final class RemindersPausedTodayStore {
             load: { defaults.data(forKey: defaultsKey) },
             save: { defaults.set($0, forKey: defaultsKey) },
             remove: { defaults.removeObject(forKey: defaultsKey) },
-            now: now
+            now: now,
+            log: .userDefaults(defaults)
         )
     }
 
@@ -184,6 +190,7 @@ public final class RemindersPausedTodayStore {
     /// repeat it when its completion resumes.
     func resetToDefault() {
         remove()
+        log.removeAll()
         guard pause != nil else { return }
         pause = nil
         notify()

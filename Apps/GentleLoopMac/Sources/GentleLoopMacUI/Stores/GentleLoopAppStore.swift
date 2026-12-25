@@ -1956,7 +1956,8 @@ public final class GentleLoopAppStore {
                 guard let repository else { throw M3DataRepositoryError.storeUnavailable }
                 return try repository.loadSnapshot().retentionState?.historyClearedBefore
             },
-            executingRun: { [weak self] in self?.scheduledExecution?.executingRun })
+            executingRun: { [weak self] in self?.scheduledExecution?.executingRun },
+            pauses: { [remindersPause] in remindersPause.log.intervals(observedAt: $0) })
         scheduledHistory = reader
         return reader
     }

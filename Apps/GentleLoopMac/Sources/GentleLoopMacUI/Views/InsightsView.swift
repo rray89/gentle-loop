@@ -645,6 +645,9 @@ private struct HistoryDayCard: View {
                 total("insights.scheduled.focus", record.focusDuration, symbol: "circle.fill")
                 total("insights.scheduled.rest", record.restDuration, symbol: "leaf")
                 total("insights.scheduled.idle", record.idleDuration, symbol: "pause.circle")
+                if record.remindersPausedDuration > 0 {
+                    total("insights.scheduled.reminders_paused", record.remindersPausedDuration, symbol: "bell.slash")
+                }
                 total("insights.scheduled.away", record.awayDuration, symbol: "moon.zzz")
                 total("insights.scheduled.unavailable", record.unavailableDuration, symbol: "slash.circle")
                 total("insights.scheduled.unknown", record.unknownDuration, symbol: "questionmark")

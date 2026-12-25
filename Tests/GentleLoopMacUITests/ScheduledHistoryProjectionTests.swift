@@ -95,6 +95,7 @@ struct ScheduledHistoryProjectionTests {
         let record = today.scheduledRecord!
         #expect(record.focusDuration == 3600 && record.restDuration == 600)
         #expect(record.idleDuration == 1800 && record.awayDuration == 1200)
+        #expect(record.remindersPausedDuration == 0)
         #expect(record.unavailableDuration == 0 && record.unknownDuration == 0 && !record.isIncomplete)
         // Counted once: the planner's 2h of the same morning are not added.
         #expect(today.trackedDuration == 2 * 3600)

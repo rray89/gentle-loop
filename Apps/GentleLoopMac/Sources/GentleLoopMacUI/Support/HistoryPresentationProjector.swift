@@ -104,7 +104,8 @@ enum HistoryPresentationProjector {
         ScheduledHistoryDayViewState(
             focusDuration: day.duration(of: .focus),
             restDuration: day.duration(of: .rest),
-            idleDuration: day.duration(of: .idle),
+            idleDuration: day.duration(of: .idle) - day.remindersPausedDuration,
+            remindersPausedDuration: day.remindersPausedDuration,
             awayDuration: day.duration(of: .away),
             unavailableDuration: day.duration(of: .unavailable),
             unknownDuration: day.duration(of: .unknown),

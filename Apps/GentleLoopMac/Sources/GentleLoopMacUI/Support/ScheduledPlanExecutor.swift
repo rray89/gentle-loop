@@ -56,7 +56,7 @@ public final class ScheduledPlanExecutor {
     private let changeDebounce: TimeInterval
     private let pollInterval: TimeInterval?
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle { didSet { recordPause() } }
     private var lease: M3IsolatedLegacyHandover?
     /// A closed run whose store did not detach. It still holds the calendar,
     /// so no other run opens until Retry detaches it: there is never more
@@ -86,6 +86,8 @@ public final class ScheduledPlanExecutor {
     /// Pause is on and the block in progress ends here, when the run closes.
     /// Set only while that run is open: `closeDay` clears it.
     private(set) var pauseClosesAt: Date?
+    /// Where the run a pause closed ended its block, while that pause begins.
+    private var pauseBeganAt: Date?
     /// Resumed after a pause inside a block: that block is not entered. The
     /// next run opens at once and records the block's remaining time as Idle.
     private(set) var resumeSkips: (occurrenceID: UUID, endsAt: Date)?
@@ -158,6 +160,7 @@ public final class ScheduledPlanExecutor {
         let awayBoundary = presence.onAwayBoundary
         presence.onAwayBoundary = { [weak self] boundary in
             await awayBoundary?(boundary)
+            self?.recordPause(at: boundary.reading.wallTime, reasons: boundary.activeReasons)
             self?.presenceDidChange()
         }
         remindersPause.addChangeHandler { [weak self] _ in self?.pauseDidChange() }
@@ -183,6 +186,7 @@ public final class ScheduledPlanExecutor {
             FileManager.default.fileExists(atPath: $0.path)
         }
         store?.retireLegacyAutomationPause(into: remindersPause)
+        removeClearedPauses()
         attemptStart()
         schedulePoll()
     }
@@ -229,6 +233,7 @@ public final class ScheduledPlanExecutor {
         guard started, !shuttingDown, maintenanceHold else { return }
         settleResponse()
         maintenanceHold = false
+        removeClearedPauses()
         phase = .idle
         attemptStart()
         schedulePoll()
@@ -1053,11 +1058,13 @@ public final class ScheduledPlanExecutor {
         lease?.owner.handoffAt.map { clock().wallTime >= $0 } ?? false
     }
 
-    private func changedWorkdayEnd(at now: Date) -> Date? {
+    private func changedWorkdayEnd(at now: Date) -> Date? { workday(at: now)?.endAt }
+
+    private func workday(at now: Date) -> WorkWindowMatch? {
         guard let configuration = store?.configuration,
               let anchor = configuration.workdayCalendar?.anchorTimeZoneIdentifier,
               let zone = TimeZone(identifier: anchor) else { return nil }
-        return try? configuration.workWindow(on: WorkdayCalendar.date(at: now, in: zone), fallbackTimeZone: zone)?.endAt
+        return try? configuration.workWindow(on: WorkdayCalendar.date(at: now, in: zone), fallbackTimeZone: zone)
     }
 
     private func switchAtRestEnd() {
@@ -1087,6 +1094,7 @@ public final class ScheduledPlanExecutor {
             guard let self else { return }
             let stamp = currentStamp()
             if stamp != pollStamp { calendarMayHaveChanged() }
+            if phase == .paused { recordPause() }
             schedulePoll()
         }
     }
@@ -1148,12 +1156,15 @@ public final class ScheduledPlanExecutor {
     }
 
     private func finishPause() {
-        guard pauseClosesAt != nil else { return }
+        guard let closesAt = pauseClosesAt else { return }
         closeRunCleanly()
         closeDay()
         pauseClosesAt = nil
         resegmentPending = false
+        // The run closed its block there, however late this wake is.
+        pauseBeganAt = min(closesAt, clock().wallTime)
         enterPaused()
+        pauseBeganAt = nil
     }
 
     private func enterPaused() {
@@ -1164,6 +1175,28 @@ public final class ScheduledPlanExecutor {
         phase = .paused
         scheduleMidnight()
         publishStatus()
+    }
+
+    /// Keeps the log of the paused time: Idle, or Away while the Mac is
+    /// locked or asleep. No run is open meanwhile to record it. A change of
+    /// presence counts from its own reading, however late it is delivered.
+    private func recordPause(at instant: Date? = nil, reasons: [M3AwayReason]? = nil) {
+        let now = instant ?? pauseBeganAt ?? clock().wallTime
+        guard phase == .paused, let workday = workday(at: now), workday.startAt < workday.endAt else {
+            remindersPause.log.end(at: now, quitting: shuttingDown)
+            return
+        }
+        remindersPause.log.hold((reasons ?? presence.activeAwayReasons).isEmpty ? .idle : .away,
+                                dayKey: workday.localDayKey,
+                                workday: DateInterval(start: workday.startAt, end: workday.endAt), at: now)
+    }
+
+    /// Clear History keeps its cutoff in the calendar.
+    private func removeClearedPauses() {
+        guard !remindersPause.log.entries.isEmpty,
+              let cutoff = (try? store?.scheduledExecutionRepository?.loadSnapshot())?
+                .retentionState?.historyClearedBefore else { return }
+        remindersPause.log.removeEnded(by: cutoff)
     }
 
     /// The pause lapses at the next local midnight of the plan's day zone.

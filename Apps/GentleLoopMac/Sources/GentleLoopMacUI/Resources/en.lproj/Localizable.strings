@@ -307,6 +307,7 @@
 "insights.scheduled.focus" = "Focus";
 "insights.scheduled.rest" = "Rest";
 "insights.scheduled.idle" = "Idle";
+"insights.scheduled.reminders_paused" = "Idle, reminders paused";
 "insights.scheduled.away" = "Away";
 "insights.scheduled.unavailable" = "Unavailable";
 "insights.scheduled.unknown" = "Unknown";
