@@ -214,6 +214,7 @@ extension M3HistoryRetention {
         }
         if let binding = admission.pendingHistory {
             return try admission.withPendingHistoryClear(binding: binding) { permit in
+                try CoreDataM3DataRepository.recoverInterruptedWrite(admission: admission, permit: permit)
                 let files = M3HistoryFiles(root: ownership.root, ownership: ownership,
                     coordination: try admission.historyCoordinationFiles(using: permit))
                 let bytes = try files.manifestBytes()
@@ -265,6 +266,7 @@ extension M3HistoryRetention {
         }
         return try StorageRootAdmission.withCall(at: ownership.root, admission: admission) { permit in
             guard let permit else { throw StorageRootAdmissionError.invalidPermit }
+            try CoreDataM3DataRepository.recoverInterruptedWrite(admission: admission, permit: permit)
             let files = M3HistoryFiles(root: ownership.root, ownership: ownership,
                 coordination: try admission.historyCoordinationFiles(using: permit))
             let manifest = try files.validatedRetentionEvidence()

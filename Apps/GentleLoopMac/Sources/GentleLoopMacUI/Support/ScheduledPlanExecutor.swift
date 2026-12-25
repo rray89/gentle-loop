@@ -1617,6 +1617,7 @@ public final class ScheduledPlanExecutor {
     #if DEBUG
     var phaseForTesting: Phase { phase }
     var leaseForTesting: M3IsolatedLegacyHandover? { lease }
+    var producerForTesting: M3NativeAskProducer? { producer }
     var closingLeaseForTesting: M3IsolatedLegacyHandover? { closingLease }
     var pendingWakeNamesForTesting: Set<String> { Set(wakes.keys) }
     #endif

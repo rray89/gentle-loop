@@ -630,6 +630,19 @@ public final class CoreDataM3DataRepository:
         }
     }
 
+    /// For a caller that inspects the root's files before it opens the store:
+    /// its checks know only a store without a journal.
+    static func recoverInterruptedWrite(admission: StorageRootAdmission, permit: StorageCallPermit) throws {
+        let store = admission.rootURL.appending(path: M3DataBootstrap.storeFilename)
+        var info = stat()
+        guard lstat(store.path + "-journal", &info) == 0 else { return }
+        try M3AuthorityLock.withLock(at: admission.rootURL) {
+            let pin = try admission.attach(using: permit)
+            defer { pin.detached() }
+            try recoverInterruptedWrite(at: store)
+        }
+    }
+
     /// A process killed or a Mac switched off during a write leaves the store's
     /// rollback journal behind. SQLite puts back the last committed state when
     /// it next locks the database; a journal it never finished writing has no

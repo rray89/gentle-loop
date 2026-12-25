@@ -261,6 +261,42 @@ struct ScheduledPlanExecutorTests {
         await h.close()
     }
 
+    @Test("A wake that comes milliseconds before the workday starts waits for the start")
+    func earlyWakeAtWorkdayStart() async throws {
+        let h = try ExecutorHarness()
+        try await h.setUp([focus(540, 600)], mode: .automatic)
+        try await h.advance(toMinute: 530)
+        h.makeRunner()
+        h.runner.start()
+        let start = try h.instant(540)
+        await h.advance(to: start.addingTimeInterval(-0.014))
+        let wake = try #require(h.scheduler.nextDue(by: start.addingTimeInterval(0.001)))
+        wake.fired = true
+        await wake.action()
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot()) == nil)
+        try await h.advance(toMinute: 541)
+        #expect(h.runner.statusSource.status == .running)
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.kind == .focus)
+        await h.close()
+    }
+
+    @Test("A pass that crosses into the workday starts it, whichever of its readings crosses", arguments: 0..<12)
+    func passCrossesWorkdayStart(readsBefore: Int) async throws {
+        let h = try ExecutorHarness()
+        try await h.setUp([focus(540, 600)], mode: .automatic)
+        try await h.advance(toMinute: 530)
+        h.makeRunner()
+        h.runner.start()
+        await h.advance(to: try h.instant(540).addingTimeInterval(-0.014))
+        h.clock.jump = (readsBefore, 0.02)
+        h.runner.producerForTesting?.reconcile()
+        h.clock.jump = nil
+        try await h.advance(toMinute: 541)
+        #expect(h.runner.statusSource.status == .running)
+        #expect(M3NativeAskEpisode.current(try h.runSnapshot())?.kind == .focus)
+        await h.close()
+    }
+
     @Test("A prompt with no display goes out as a notification that can start the block, or as a card once a display returns")
     func notificationWhenNoCard() async throws {
         let h = try ExecutorHarness()

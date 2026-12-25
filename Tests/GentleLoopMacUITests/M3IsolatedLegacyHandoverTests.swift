@@ -177,6 +177,17 @@ struct M3IsolatedLegacyHandoverTests {
         }
     }
 
+    @Test("The app's own data folder opens after an interrupted write", arguments: [false, true])
+    func interruptedWriteInProductionRoot(applied: Bool) throws {
+        let f = try RetentionProductionFixture()
+        defer { f.remove() }
+        let store = f.repository.storeURL
+        try f.close()
+        try interruptWrite(store, applied: applied)
+        #expect(try f.reopen() == f.original)
+        #expect(!FileManager.default.fileExists(atPath: store.path + "-journal"))
+    }
+
     @Test("Origin rejects a changed successor plan and the next date rejects a still-running journal")
     func unpublishedAndUnfinished() throws {
         let f = try NativeSessionFixture(plan: false)

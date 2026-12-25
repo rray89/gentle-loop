@@ -850,8 +850,16 @@ private struct NativeSessionPublicationEvidence: Encodable {
     var now: Date
     var scope = UUID()
     var seconds: TimeInterval = 100
+    /// Moves the clock on by `by` once this many more readings were taken.
+    var jump: (afterReads: Int, by: TimeInterval)?
     init(_ now: Date) { self.now = now }
-    func read() -> ClockReading { .init(wallTime: now, continuousTime: .init(scopeID: scope, seconds: seconds)) }
+    func read() -> ClockReading {
+        if let next = jump {
+            if next.afterReads == 0 { now += next.by; seconds += next.by; jump = nil }
+            else { jump = (next.afterReads - 1, next.by) }
+        }
+        return .init(wallTime: now, continuousTime: .init(scopeID: scope, seconds: seconds))
+    }
 }
 
 @MainActor private final class NativeSessionScheduler: RuntimeWakeScheduling {

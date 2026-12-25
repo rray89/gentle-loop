@@ -605,6 +605,12 @@ extension M3NativeAskEpisode {
     /// that records the end.
     private func wakeFired(_ token: M3NativeAskWake) async {
         ScheduledBoundaryTiming.note(.fired, planned: token.at, ["kind=\(token.kind)"])
+        // The timer and the wall clock can differ by some milliseconds. A wake
+        // that came early waits out the rest instead of acting before its instant.
+        if token == nextWake, token.generation == generation, !stopped, !processing {
+            let now = readClock().wallTime
+            if now < token.at { install(token, at: now); return }
+        }
         if dismissEndedBreak(at: token) { await presentationTurn() }
         deadlineFired(token)
     }
@@ -848,16 +854,23 @@ extension M3NativeAskEpisode {
     }
     /// True when the due reconcile ended in the terminal state (R2-F2-C6).
     private func reconcileDueGlobal(_ observation: inout M3NativeSessionOwner.AutomaticObservation) throws -> Bool {
-        if let edge = try M3NativeTemporalFrontier.boundary(observation.snapshot, prior: observation.audit.latest, context: observation.audit.context),
-           edge <= observation.reading.wallTime {
+        // Before a Workday nothing is in progress, so the frontier has no
+        // boundary. When this pass itself crossed into the Workday, its start
+        // is what is due.
+        let now = observation.reading.wallTime
+        let crossed = try M3NativeAskEpisode.current(observation.snapshot) == nil
+            && !M3NativeTemporalFrontier.current(observation.snapshot, prior: observation.audit.latest, at: now, context: observation.audit.context)
+        let due = try M3NativeTemporalFrontier.boundary(observation.snapshot, prior: observation.audit.latest, context: observation.audit.context)
+            ?? (crossed ? observation.audit.origin.coverage.workday(at: now)?.startsAt : nil)
+        if let due, due <= now {
             // R2-F2-C6 (K1): the same no-packet refusal on the due reconcile.
-            let due: M3NativeSessionOwner.Publication
-            do { due = try owner.reconcileGlobalEpisode(); try accept(due) }
+            let reconciled: M3NativeSessionOwner.Publication
+            do { reconciled = try owner.reconcileGlobalEpisode(); try accept(reconciled) }
             catch M3NativeSessionError.missingCoverage where owner.unacknowledgedCommand == nil { exhaustCoverage(); return true }
             try requireRunning()
             // R2-F2-C7 (L1): a due publication that exhausted coverage is
             // terminal; return before any further observation.
-            if due.coverageExhausted { return true }
+            if reconciled.coverageExhausted { return true }
             guard let next = try globalObservation() else { return true }
             observation = next
         }
