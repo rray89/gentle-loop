@@ -1939,7 +1939,8 @@ public final class GentleLoopAppStore {
         let manual = sessionState.activeIntent.map { intent in
             TodayScheduledProjector.ManualTimer(
                 id: intent.id, isRest: intent.kind == .timedRest, startedAt: min(intent.startedAt, now),
-                endsAt: now.addingTimeInterval(intent.authoritativeRemainingDuration(at: reading))
+                endsAt: now.addingTimeInterval(intent.authoritativeRemainingDuration(at: reading)
+                    ?? intent.wallProjectedRemainingDuration(at: now))
             )
         }
         do {
