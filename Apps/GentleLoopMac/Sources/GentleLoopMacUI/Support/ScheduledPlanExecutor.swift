@@ -1047,7 +1047,7 @@ public final class ScheduledPlanExecutor {
         guard let block = blockInProgress() else { return }
         // A block entered and left at the same instant has no interval, only
         // its retired point: it was entered all the same.
-        let retired = (try? M3NativeReceiptAuthority.audit(snapshot))?.retiredPoints.map(\.original) ?? []
+        let retired = (try? M3NativeReceiptAuthority.audit(snapshot))?.retiredPoints.values.map(\.original) ?? []
         let recorded = snapshot.actualIntervals + retired
         if endedEarly(block.occurrenceID, in: snapshot, recorded: recorded) {
             resumeSkips = block
