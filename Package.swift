@@ -2,6 +2,27 @@
 
 import PackageDescription
 
+/// On CI each machine compiles only the test files it needs
+/// (script/ci/test_shards.py). Without the variable everything is built.
+let testFiles = Context.environment["GENTLE_LOOP_TEST_FILES"]?
+    .split(separator: ",").map(String.init)
+
+func testTarget(
+    _ name: String,
+    dependencies: [Target.Dependency],
+    resources: [Resource]? = nil
+) -> [Target] {
+    let path = "Tests/\(name)"
+    let sources = testFiles?.filter { $0.hasPrefix(path + "/") }
+        .map { String($0.dropFirst(path.count + 1)) }
+    // SwiftPM does not accept a target without sources.
+    if sources?.isEmpty == true { return [] }
+    return [.testTarget(
+        name: name, dependencies: dependencies, path: path,
+        sources: sources, resources: resources
+    )]
+}
+
 let package = Package(
     name: "GentleLoop",
     defaultLocalization: "en",
@@ -63,31 +84,17 @@ let package = Package(
             dependencies: ["GentleLoopDesign"],
             path: "tools/GentleLoopIconGenerator"
         ),
-        .testTarget(
-            name: "GentleLoopCoreTests",
-            dependencies: ["GentleLoopCore"],
-            path: "Tests/GentleLoopCoreTests"
-        ),
-        .testTarget(
-            name: "GentleLoopDesignTests",
-            dependencies: ["GentleLoopDesign"],
-            path: "Tests/GentleLoopDesignTests"
-        ),
-        .testTarget(
-            name: "GentleLoopMacUITests",
-            dependencies: [
-                "GentleLoopDesign",
-                "GentleLoopMacUI",
-            ],
-            path: "Tests/GentleLoopMacUITests",
-            resources: [
-                .copy("Resources/LegacyJournals"),
-            ]
-        ),
-        .testTarget(
-            name: "GentleLoopMacProductionUITests",
-            dependencies: ["GentleLoopMacUI"],
-            path: "Tests/GentleLoopMacProductionUITests"
-        ),
     ]
+)
+
+package.targets += testTarget("GentleLoopCoreTests", dependencies: ["GentleLoopCore"])
+package.targets += testTarget("GentleLoopDesignTests", dependencies: ["GentleLoopDesign"])
+package.targets += testTarget(
+    "GentleLoopMacUITests",
+    dependencies: ["GentleLoopDesign", "GentleLoopMacUI"],
+    resources: [.copy("Resources/LegacyJournals")]
+)
+package.targets += testTarget(
+    "GentleLoopMacProductionUITests",
+    dependencies: ["GentleLoopMacUI"]
 )

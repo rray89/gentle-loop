@@ -2,7 +2,8 @@ name: CI
 
 # Builds the package and runs the full regression suite on a GitHub-hosted
 # macOS 26 runner. The tests are split over four machines at once and stay
-# serial on each; the last job proves that together they ran every test exactly
+# serial on each. Each machine compiles only the test files it needs; the last
+# job proves that together they compiled every file and ran every test exactly
 # once. The Release compile command is the one Tests/README.md prescribes. The
 # boundary script runs that README's Release boundary probe and also scans the
 # Release binary for Debug-only code.
@@ -84,6 +85,10 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # Package.swift reads the list, so the build and the test run agree.
+      - name: Choose the test files for this machine
+        run: python3 script/ci/test_shards.py plan --shard ${{ matrix.shard }} --of 4 >> "$GITHUB_ENV"
+
       - name: Build tests (Debug)
         run: swift build --build-tests --disable-index-store -Xswiftc -gnone
 
@@ -138,7 +143,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Compare the shards with the full test list
+      - name: Compare the shards with the test files and lists
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

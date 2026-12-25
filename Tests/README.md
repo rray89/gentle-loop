@@ -21,12 +21,20 @@ restore fixture overrides to the Release product.
 ## How CI splits the suite
 
 CI runs the same Debug tests on four machines at once, serially on each.
-`script/ci/test_shards.py` takes the test list from the build, gives every test
-to exactly one machine, and at the end compares the results with the full list:
-a test that is missing, ran twice or failed fails the run. A new test needs no
-registration. `script/ci/test_weights.json` holds seconds per test and only
-balances the machines; refresh it from the `shard-*` results of a run when one
-machine takes much longer than the others.
+`script/ci/test_shards.py` reads the test sources and gives every suite to one
+machine, which compiles only the files of its suites and the test files those
+use. At the end it compares all machines: a test file nobody compiled, or a test
+that is missing, ran twice or failed, fails the run. The Release job still
+compiles all test files together. A new test needs no registration.
+
+`script/ci/test_weights.json` holds seconds per test and only balances the
+machines. When one machine takes much longer than the others, refresh it from
+the list that the last job prints. To build one machine's part locally:
+
+```sh
+env "$(python3 script/ci/test_shards.py plan --shard 1 --of 4)" \
+  swift build --build-tests --scratch-path .build/shard
+```
 
 A push to `main` skips the tests when a pull request of this repository passed
 on exactly the same files in the last 7 days.
