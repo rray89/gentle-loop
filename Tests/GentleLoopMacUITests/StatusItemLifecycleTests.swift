@@ -124,6 +124,21 @@ struct StatusItemLifecycleTests {
         #expect(controllerSource.contains("func popoverDidClose(_ notification: Notification)"))
     }
 
+    @Test("The popover takes the app's appearance each time it opens")
+    func popoverFollowsTheAppAppearance() throws {
+        let source = try String(
+            contentsOf: Self.repositoryRoot.appending(
+                path: "Apps/GentleLoopMac/Sources/GentleLoopMacUI/Support/PersistentStatusItemController.swift"
+            ),
+            encoding: .utf8
+        )
+        let adopts = try #require(source.range(
+            of: "popover.appearance = NSApplication.shared.appearance"
+        ))
+        let shows = try #require(source.range(of: "popover.show("))
+        #expect(adopts.lowerBound < shows.lowerBound)
+    }
+
     @Test("Status labels size the native item to their intrinsic content")
     func statusLabelsUseIntrinsicWidth() throws {
         let appSource = try String(

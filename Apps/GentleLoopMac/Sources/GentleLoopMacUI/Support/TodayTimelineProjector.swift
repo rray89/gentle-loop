@@ -9,7 +9,8 @@ enum TodayTimelineProjector {
         at reading: ClockReading,
         scheduleRules: [ScheduleRule] = [],
         timeZone: TimeZone = .current,
-        scheduledDay: M3ScheduledHistoryDay? = nil
+        scheduledDay: M3ScheduledHistoryDay? = nil,
+        plan: PanelPlanOutlook? = nil
     ) throws -> TodayTimeline {
         // Today was run by scheduled breaks: its runs' records are preferred
         // over the planner's own, and its axis is their recorded workday.
@@ -52,6 +53,12 @@ enum TodayTimelineProjector {
             rules: scheduleRules,
             timeZone: timeZone,
             boundary: boundary,
+            axisEnd: seed.axisEnd
+        ))
+        // Last, so the day's saved plan is what shows where they overlap.
+        plannedSegments.append(contentsOf: planSegments(
+            plan,
+            after: boundary,
             axisEnd: seed.axisEnd
         ))
         segments.append(
@@ -224,6 +231,33 @@ enum TodayTimelineProjector {
                 segment,
                 lowerBound: boundary,
                 upperBound: seed.axisEnd
+            )
+        }
+    }
+
+    /// The saved plan's blocks from the boundary on, the rest of the block
+    /// in progress included. Elapsed time shows what ran, not the plan.
+    private static func planSegments(
+        _ plan: PanelPlanOutlook?,
+        after boundary: Date,
+        axisEnd: Date
+    ) -> [TimelineSegment] {
+        guard let plan else { return [] }
+        var blocks = plan.upcoming
+        if case let .inBlock(current) = plan.moment {
+            blocks.insert(current, at: 0)
+        }
+        return blocks.enumerated().compactMap { index, block in
+            let start = max(block.startsAt, boundary)
+            let end = min(block.endsAt, axisEnd)
+            guard start < end else { return nil }
+            return TimelineSegment(
+                id: "plan-\(index)-\(Int(block.startsAt.timeIntervalSince1970))",
+                lane: .planned,
+                category: block.kind == .focus ? .plannedFocus : .plannedRest,
+                start: start,
+                end: end,
+                disposition: .scheduled
             )
         }
     }

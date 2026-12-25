@@ -115,10 +115,6 @@ the confirmation rules, is in the
 
 - On the first day of a new data folder, Today shows the elapsed workday as
   Unknown with no active use.
-- Today's Planned row does not show upcoming blocks from the day's plan yet.
-  Schedule and the menu-bar panel do.
-- With Appearance set to Dark on a Mac in light mode, the menu-bar panel stays
-  light.
 - Full-screen detection is a heuristic. It can miss some games and slide shows,
   and it does not treat a maximised window as full screen.
 - The interface is in English only.

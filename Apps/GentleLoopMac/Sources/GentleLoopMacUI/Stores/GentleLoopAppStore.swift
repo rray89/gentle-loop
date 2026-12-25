@@ -1911,7 +1911,7 @@ public final class GentleLoopAppStore {
         let reading = projectionReading(for: readClock())
         return TodayWindowViewState(
             status: status(at: reading),
-            timeline: timeline(at: reading),
+            timeline: timeline(at: reading, plan: planOutlook()),
             ambientSnapshot: ambient(at: reading.wallTime)
         )
     }
@@ -1984,7 +1984,8 @@ public final class GentleLoopAppStore {
     }
 
     private func timeline(
-        at reading: ClockReading
+        at reading: ClockReading,
+        plan: PanelPlanOutlook? = nil
     ) -> TodayTimeline {
         let seed = timelineSeed(for: reading.wallTime)
         do {
@@ -1994,7 +1995,8 @@ public final class GentleLoopAppStore {
                 at: reading,
                 scheduleRules: scheduleRules,
                 timeZone: timeZone,
-                scheduledDay: scheduledHistoryToday(at: reading.wallTime)
+                scheduledDay: scheduledHistoryToday(at: reading.wallTime),
+                plan: plan
             )
         } catch {
             let errorDescription = String(describing: error)

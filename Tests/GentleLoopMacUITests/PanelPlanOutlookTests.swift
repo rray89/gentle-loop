@@ -272,6 +272,11 @@ final class PanelPlanOutlookTests: XCTestCase {
         await Task.yield()
         for _ in 0..<20 where store.planOutlook() == nil { await Task.yield() }
         XCTAssertEqual(store.planOutlook(), outlook(at: at(13, 59)))
+        // Today's Planned row shows the same blocks.
+        XCTAssertEqual(
+            store.today().timeline.segments(in: .planned).map(\.start),
+            [at(13, 59), at(14, 0), at(14, 15), at(15, 15)]
+        )
 
         let evening = try makeStore(at: at(18, 10), service: service)
         evening.refreshPanelPlans()

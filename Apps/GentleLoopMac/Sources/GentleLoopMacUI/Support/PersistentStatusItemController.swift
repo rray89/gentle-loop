@@ -210,6 +210,9 @@ public final class PersistentStatusItemController: NSObject {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            // A popover takes the menu bar's appearance, not the app's. Follow
+            // the Appearance setting; nil (System) keeps the menu bar's.
+            popover.appearance = NSApplication.shared.appearance
             popover.show(
                 relativeTo: button.bounds,
                 of: button,

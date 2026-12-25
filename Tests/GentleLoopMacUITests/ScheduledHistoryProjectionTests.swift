@@ -176,6 +176,38 @@ struct ScheduledHistoryProjectionTests {
         #expect(timeline.elapsedObservedDuration == now.timeIntervalSince(at(8)))
     }
 
+    @Test("The Planned row shows the rest of the day's saved plan, cut to the workday")
+    func todayShowsUpcomingPlanBlocks() throws {
+        let now = at(11)
+        let reading = ClockReading(wallTime: now, continuousTime: ContinuousClockReading(scopeID: UUID(), seconds: 0))
+        let seed = try TodayTimelineSeedFactory.empty(at: now, timeZone: zone)
+        func block(_ kind: SelectedDayPlanBlockKind, _ start: Int, _ end: Int) -> SelectedDayPlanBlock {
+            SelectedDayPlanBlock(id: UUID(), kind: kind, startMinute: start, endMinute: end, note: "")
+        }
+        // 9:30–10:00 is over, 10:45–11:30 is in progress, 17:50 runs past the workday's end.
+        let plan = SelectedDayPlan(date: SelectedDayPlanDate(year: 2026, month: 7, day: 29), revision: 1, blocks: [
+            block(.focus, 570, 600), block(.focus, 645, 690), block(.rest, 690, 700), block(.focus, 1070, 1110),
+        ])
+        let outlook = PanelPlanOutlook.make(today: plan, tomorrow: nil, now: now, timeZone: zone)
+        let day = scheduledDay([part(.idle, 9, 0, 10, 45), part(.focus, 10, 45, 11, 0)], openLast: true)
+        func project(_ plan: PanelPlanOutlook?) throws -> TodayTimeline {
+            try TodayTimelineProjector.project(seed: seed, sessionState: legacyState(), at: reading,
+                                               timeZone: zone, scheduledDay: day, plan: plan)
+        }
+
+        let timeline = try project(outlook)
+        let upcoming = timeline.segments(in: .planned).filter { $0.disposition == .scheduled }
+        #expect(upcoming.map(\.start) == [at(11), at(11, 30), at(17, 50)])
+        #expect(upcoming.map(\.end) == [at(11, 30), at(11, 40), at(18)])
+        #expect(upcoming.map(\.category) == [.plannedFocus, .plannedRest, .plannedFocus])
+        // What ran, and its totals, do not change.
+        let before = try project(nil)
+        #expect(timeline.segments(in: .observed) == before.segments(in: .observed))
+        #expect(timeline.segments(in: .planned).filter { $0.disposition == .elapsed }
+            == before.segments(in: .planned))
+        #expect(timeline.elapsedDuration(for: .plannedFocus) == before.elapsedDuration(for: .plannedFocus))
+    }
+
     @Test("Without scheduled records Today is projected exactly as before")
     func todayUnchangedWithoutRecords() throws {
         let now = at(11)
