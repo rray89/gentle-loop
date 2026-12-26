@@ -77,18 +77,17 @@ compiled. They continue to run in Debug.
 The full suite has not been run in Release. Do not mistake successful Release
 compilation for a claim that every historical test runs there.
 
-## Manual smoke test for this test-only change
+## Checking the boundaries by hand
 
-**In scope — test these:** Run the Debug regression command and the complete
-Release build command above. Debug fixture cases must still be present and
-run. Release must finish without unavailable fixture-member or initializer
-argument errors. Run the Release boundary probe; it must report that fixture,
-Temporal Lab and resolver boundaries passed:
+Run the Debug regression command and the complete Release build command above.
+Debug fixture cases must still be present and run. Release must finish without
+unavailable fixture-member or initializer argument errors. Then run the Release
+boundary probe; it must report that fixture, Temporal Lab and resolver
+boundaries passed:
 
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   swift run -c release GentleLoopReleaseBoundaryProbe
 ```
 
-**Out of scope — do not test these:** Live user data and the installed app's
-GUI. This change edits tests only and does not change those product flows.
+None of this opens live user data or the installed app.
