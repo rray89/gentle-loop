@@ -11,6 +11,7 @@ final class SystemBreakPresentationWindow:
 
     private let makeContent: (Bool) -> AnyView
     private let onEmergencyEscape: () -> Void
+    private let systemUIInsets: @MainActor () -> EdgeInsets
     private var didClose = false
     private var isControlDisplay = false
 
@@ -26,17 +27,23 @@ final class SystemBreakPresentationWindow:
         displayID: UInt32,
         frame: CGRect,
         makeContent: @escaping (Bool) -> AnyView,
-        onEmergencyEscape: @escaping () -> Void
+        onEmergencyEscape: @escaping () -> Void,
+        systemUIInsets: (@MainActor () -> EdgeInsets)? = nil
     ) {
         self.displayID = displayID
         self.makeContent = makeContent
         self.onEmergencyEscape = onEmergencyEscape
+        self.systemUIInsets = systemUIInsets ?? {
+            SystemBreakPresentationDisplays.systemUIInsets(displayID: displayID)
+        }
         super.init(
             contentRect: frame,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
+        // Below the menu bar, the Dock and system alerts on purpose. The content
+        // keeps its controls out from under them (`breakSystemUIInsets`).
         level = .modalPanel
         collectionBehavior = [
             .canJoinAllSpaces,
@@ -62,7 +69,10 @@ final class SystemBreakPresentationWindow:
         self.isControlDisplay = isControlDisplay
         // AppKit otherwise adopts the SwiftUI content's ideal size when this controller
         // is installed, shrinking the break screen into a clipped corner of its display.
-        let hosting = NSHostingController(rootView: makeContent(isControlDisplay))
+        let hosting = NSHostingController(
+            rootView: makeContent(isControlDisplay)
+                .environment(\.breakSystemUIInsets, systemUIInsets())
+        )
         hosting.sizingOptions = []
         contentViewController = hosting
         setFrame(frame, display: false)
@@ -180,6 +190,24 @@ enum SystemBreakPresentationDisplays {
         return BreakPresentationDisplayCatalog.select(
             displays,
             for: selection
+        )
+    }
+
+    /// How far the menu bar and the Dock reach into a display.
+    @MainActor
+    static func systemUIInsets(displayID id: UInt32) -> EdgeInsets {
+        guard let screen = NSScreen.screens.first(where: { displayID($0) == id }) else {
+            return EdgeInsets()
+        }
+        return systemUIInsets(frame: screen.frame, visibleFrame: screen.visibleFrame)
+    }
+
+    static func systemUIInsets(frame: CGRect, visibleFrame: CGRect) -> EdgeInsets {
+        EdgeInsets(
+            top: max(0, frame.maxY - visibleFrame.maxY),
+            leading: max(0, visibleFrame.minX - frame.minX),
+            bottom: max(0, visibleFrame.minY - frame.minY),
+            trailing: max(0, frame.maxX - visibleFrame.maxX)
         )
     }
 

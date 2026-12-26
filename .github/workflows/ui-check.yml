@@ -1,0 +1,51 @@
+name: UI check
+
+# Uses the real app on a hosted Mac: setup, Schedule, a prompt card, Start, a
+# break screen on two displays. Runs for pull requests that change the app, and
+# by hand from the Actions tab.
+on:
+  pull_request:
+    paths:
+      - Apps/**
+      - Packages/**
+      - Package.swift
+      - tools/GentleLoopIconGenerator/**
+      - script/build_and_run.sh
+      - script/ui-check/**
+      - .github/workflows/ui-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    name: Use the app (macOS 26)
+    # As in ci.yml: automatic only where hosted runners are free.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the app
+        run: ./script/build_and_run.sh stage
+
+      - name: Use the app
+        timeout-minutes: 20
+        run: ./script/ui-check/run.sh "$PWD/dist/Gentle Loop.app" "$PWD/ui-check"
+
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-check
+          path: ui-check
+          retention-days: 14

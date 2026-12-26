@@ -178,6 +178,19 @@ final class BreakPresentationEscapeSession {
     }
 }
 
+private struct BreakSystemUIInsetsKey: EnvironmentKey {
+    static let defaultValue = EdgeInsets()
+}
+
+extension EnvironmentValues {
+    /// The edges of the display that the menu bar and the Dock cover. The break
+    /// window sits below both, so a control placed there could not be clicked.
+    var breakSystemUIInsets: EdgeInsets {
+        get { self[BreakSystemUIInsetsKey.self] }
+        set { self[BreakSystemUIInsetsKey.self] = newValue }
+    }
+}
+
 public struct BreakPresentationView: View {
     private enum FocusTarget: Hashable {
         case production(BreakPresentationControlAction)
@@ -199,6 +212,7 @@ public struct BreakPresentationView: View {
     private var systemReduceTransparency
     @Environment(\.gentleLoopReduceTransparencyOverride)
     private var reduceTransparencyOverride
+    @Environment(\.breakSystemUIInsets) private var systemUIInsets
     @ScaledMetric(relativeTo: .largeTitle)
     private var countdownSize: CGFloat = 72
     @AccessibilityFocusState
@@ -249,6 +263,7 @@ public struct BreakPresentationView: View {
             )
 
             content
+                .padding(systemUIInsets)
                 .disabled(
                     !BreakPresentationModalPolicy
                         .backgroundAllowsInteraction(
