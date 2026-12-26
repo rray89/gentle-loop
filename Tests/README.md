@@ -36,8 +36,11 @@ env "$(python3 script/ci/test_shards.py plan --shard 1 --of 4)" \
   swift build --build-tests --scratch-path .build/shard
 ```
 
-A push to `main` skips the tests when a pull request of this repository passed
-on exactly the same files in the last 7 days.
+The tests are not repeated when a pull request of this repository passed on
+exactly the same code in the last 7 days. That covers a push to `main` and a pull
+request that changes only documents. `script/ci/passed_run.sh` lists what counts
+as a document; every other file, scripts and CI settings included, is code. A
+manual run and a re-run always run everything.
 
 ## The UI check
 

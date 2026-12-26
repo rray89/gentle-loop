@@ -44,21 +44,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the test splitter
-        run: python3 script/tests/test_test_shards.py
+      - name: Check the CI scripts
+        run: |
+          python3 script/tests/test_test_shards.py
+          python3 script/tests/test_passed_run.py
 
-      # A push to main repeats nothing when a pull request of this repository
-      # already passed on exactly the same files.
-      - name: Look for a passed run of the same files
+      # Nothing is repeated when a pull request of this repository already passed
+      # on exactly the same code: a push to main, or a pull request that changes
+      # only documents. A manual run and a re-run always run everything.
+      - name: Look for a passed run of the same code
         id: passed
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == 1 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run="$(./script/ci/passed_tree.sh "$GITHUB_REPOSITORY")"
+          run="$(./script/ci/passed_run.sh find "$GITHUB_REPOSITORY")"
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [[ -n "$run" ]]; then
-            echo "These files already passed in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
+            echo "This code already passed in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   test:
@@ -158,16 +161,17 @@ jobs:
           echo "Tests: $TESTS. Release checks: $RELEASE."
           [[ "$TESTS" == success && "$RELEASE" == success ]]
 
-      - name: Name the files that passed
-        id: tree
+      - name: Name the code that passed
+        id: code
         run: |
-          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          key="$(./script/ci/passed_run.sh key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
           git rev-parse HEAD > passed-commit.txt
 
-      - name: Record them for the push to main
+      - name: Record it for later runs of the same code
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: passed-tree-${{ steps.tree.outputs.tree }}
+          name: passed-code-${{ steps.code.outputs.key }}
           path: passed-commit.txt
           retention-days: 7
           overwrite: true
