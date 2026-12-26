@@ -128,6 +128,33 @@ final class CurrentWeekScheduleTests: XCTestCase {
         }
     }
 
+    func testShortBlocksShowOnlyTheTextThatFits() {
+        let layout = CurrentWeekScheduleLayout(viewport: CGSize(width: 1_050, height: 480))
+        func text(_ minutes: Int) -> CurrentWeekScheduleLayout.BlockText {
+            CurrentWeekScheduleLayout.blockText(height: layout.blockFrame(
+                SelectedDayPlanBlock(id: UUID(), kind: .rest, startMinute: 780, endMinute: 780 + minutes, note: "Rest")).height)
+        }
+        XCTAssertEqual([3, 5, 9].map(text), [.none, .none, .none])
+        XCTAssertEqual([10, 14].map(text), [.smallTitle, .smallTitle])
+        XCTAssertEqual([15, 30].map(text), [.title, .title])
+        XCTAssertEqual([35, 90].map(text), [.titleAndTime, .titleAndTime])
+    }
+
+    func testFocusTextIsReadableOnBothSurfaces() throws {
+        func luminance(_ color: Color) throws -> CGFloat {
+            let rgb = try XCTUnwrap(NSColor(color).usingColorSpace(.sRGB))
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let values = try [luminance(ScheduleCalendarColor.focusForeground(colorScheme: scheme, contrast: .standard)),
+                              luminance(DaylightColor.surface(colorScheme: scheme))].sorted()
+            XCTAssertGreaterThan((values[1] + 0.05) / (values[0] + 0.05), 4.5, "\(scheme)")
+        }
+    }
+
     #if DEBUG
     // Production rendering with the same Debug-only persisted fixture.
     func testAccessibleLabelsCarryTypeTimeDateAndReadOnlyMeaning() throws {

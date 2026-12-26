@@ -296,18 +296,18 @@ final class OwnedRootProcess: @unchecked Sendable {
         readers.append(reader)
         try reader.start()
         let complete = reader.join(timeout: .now() + 10)
-        try #require(complete, "Owned helper output did not complete; fixture is retained by failed join")
+        try #require(complete, "Owned helper output did not complete; fixture is retained by failed join (a launch-check folder only with GENTLE_LOOP_KEEP_TEST_SCOPES=1)")
         if let error = reader.error { throw error }
     }
     func join() -> Bool {
         if joined { return true }
         try? input.fileHandleForWriting.close()
         guard !process.isRunning || finished.wait(timeout: .now() + 10) == .success else {
-            Issue.record("Owned helper did not exit; preserving its fixture")
+            Issue.record("Owned helper did not exit; preserving its fixture (a launch-check folder only with GENTLE_LOOP_KEEP_TEST_SCOPES=1)")
             return false
         }
         guard readers.allSatisfy({ $0.join(timeout: .now() + 10) }) else {
-            Issue.record("Owned helper reader did not join; preserving fixture")
+            Issue.record("Owned helper reader did not join; preserving fixture (a launch-check folder only with GENTLE_LOOP_KEEP_TEST_SCOPES=1)")
             return false
         }
         joined = true

@@ -18,6 +18,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 `-enable-testing` permits `@testable` imports; it does not define `DEBUG` or
 restore fixture overrides to the Release product.
 
+Tests that need an isolated launch scope make it with `OwnedTestScope`, which
+deletes the folders in `/private/tmp` when the test process exits. To read the
+evidence such a test leaves, run it with `GENTLE_LOOP_KEEP_TEST_SCOPES=1`. CI fails
+when a folder is left behind.
+
 ## How CI splits the suite
 
 CI runs the same Debug tests on four machines at once, serially on each.
@@ -45,11 +50,11 @@ manual run and a re-run always run everything.
 ## The UI check
 
 `script/ui-check/run.sh` uses the Debug app on a hosted Mac: first-run setup, the
-menu-bar panel, Settings, a Focus block added in Schedule, its card, Start, a
-kill and reopen, and a break screen on one and two displays. It operates the app
-from outside with posted mouse events and reads the screen through
-accessibility, on an empty folder that it deletes afterwards. It refuses to run
-outside CI because it takes over the pointer.
+menu-bar panel, Settings, a Focus block added in Schedule, its details in Today,
+its card, Start, a kill and reopen, and a break screen on one and two displays.
+It operates the app from outside with posted mouse events and reads the screen
+through accessibility, on an empty folder that it deletes afterwards. It refuses
+to run outside CI because it takes over the pointer.
 
 It waits up to eight minutes for the block to start, since Schedule starts blocks
 on a multiple of five minutes. The run keeps a screenshot of every step for 14

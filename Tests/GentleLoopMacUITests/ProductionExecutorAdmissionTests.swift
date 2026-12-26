@@ -9,7 +9,7 @@ import Testing
 struct ProductionExecutorAdmissionTests {
     #if DEBUG
     // Debug only: these cases launch owned subprocesses in
-    // M3ExecutorLaunchScope.makeOwnedTestScope(), which Release does not have.
+    // OwnedTestScope.make(), which Release does not have.
     @Test("Simultaneous first launches construct exactly one runtime and one fresh store")
     func freshRootRace() throws {
         let f = try LaunchProcessFixture()
@@ -263,6 +263,7 @@ struct ProductionExecutorProcessEntry {
         }
         if mode == "fixture" {
             let fixtureURL = URL(fileURLWithPath: "/private/tmp/gentle-loop-a19-fixture-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: fixtureURL) }
             let configuration = UIFixtureConfiguration(host: .popover, fixture: .focusAfternoon,
                 wallTime: Date(timeIntervalSince1970: 1_785_100_680), timeZoneIdentifier: "America/Vancouver",
                 appearance: .light, temporaryStoreURL: fixtureURL)
@@ -356,7 +357,7 @@ private final class LaunchProcessBundle: NSObject {}
 private struct LaunchProcessFixture {
     let scope: M3ExecutorLaunchScope
     var root: URL { scope.isolatedDataRoot! }
-    init() throws { scope = try M3ExecutorLaunchScope.makeOwnedTestScope() }
+    init() throws { scope = try OwnedTestScope.make() }
     func start(_ mode: String, name: String) throws -> OwnedRootProcess {
         let bundle = Bundle(for: LaunchProcessBundle.self)
         return try OwnedRootProcess(executable: URL(fileURLWithPath: CommandLine.arguments[0]), arguments: [

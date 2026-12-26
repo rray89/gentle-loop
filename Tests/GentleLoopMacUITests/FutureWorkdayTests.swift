@@ -898,6 +898,8 @@ extension FutureWorkdayTests {
         let face = week.blockFace(tokyoBlock, on: mixedDay)
         #expect(face == .init(title: "Morning review", timeLabel: "\(tokyoRange) Asia/Tokyo",
                               zoneBadge: "Tokyo", help: "\(tokyoRange), Asia/Tokyo time"))
+        #expect(week.blockHelp(tokyoBlock, on: mixedDay, text: .title) == "Focus: Morning review, \(tokyoRange), Asia/Tokyo time")
+        #expect(week.blockHelp(tokyoBlock, on: mixedDay, text: .titleAndTime) == "\(tokyoRange), Asia/Tokyo time")
         let untitled = SelectedDayPlanBlock(id: tokyoBlock.id, kind: .focus, startMinute: 600, endMinute: 630, note: "")
         #expect(week.blockFace(untitled, on: mixedDay)
             == .init(title: "Focus", timeLabel: "\(tokyoRange) Asia/Tokyo", zoneBadge: "Tokyo", help: "\(tokyoRange), Asia/Tokyo time"))
@@ -909,6 +911,10 @@ extension FutureWorkdayTests {
         let vancouverFace = week.blockFace(vancouverBlock, on: mixedDay)
         #expect(vancouverFace.zoneBadge == nil)
         #expect(vancouverFace.help == nil)
+        let shortRest = SelectedDayPlanBlock(id: vancouverBlock.id, kind: .rest, startMinute: 780, endMinute: 785, note: "")
+        #expect(week.blockHelp(shortRest, on: mixedDay, text: .none)
+            == "Rest, \(CurrentWeekScheduleState.timeRange(start: 780, end: 785))")
+        #expect(week.blockHelp(shortRest, on: mixedDay, text: .titleAndTime) == nil)
         #expect(CurrentWeekScheduleState.zoneBadge("America/Argentina/Buenos_Aires") == "Buenos Aires")
         #expect(CurrentWeekScheduleState.zoneBadge("UTC") == "UTC")
 

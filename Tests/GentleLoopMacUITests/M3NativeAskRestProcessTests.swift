@@ -8,7 +8,7 @@ import GentleLoopCore
 struct M3NativeAskRestProcessTests {
     @Test("Same-store distinct natural processes preserve extension authority without resuming it")
     func reopen() throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope(), bundle = try #require(Bundle(for: NativeAskRestProcessBundle.self).executableURL)
+        let scope = try OwnedTestScope.make(), bundle = try #require(Bundle(for: NativeAskRestProcessBundle.self).executableURL)
         func run(_ mode: String) throws -> NativeAskRestProcessEvidence {
             let child = try OwnedRootProcess(executable: URL(fileURLWithPath: CommandLine.arguments[0]), arguments: ["--test-bundle-path", bundle.path, "--testing-library", "swift-testing", "--filter", "NativeAskRestExtensionProcessEntry/run"], environment: ["GL_NATIVE_ASK_REST_SCOPE": scope.directory.path, "GL_NATIVE_ASK_REST_MODE": mode], log: scope.directory.appending(path: "ask-rest-process-\(mode).log"))
             try #require(child.join()); let out = try child.capturedOutput(), errors = try child.capturedErrors()

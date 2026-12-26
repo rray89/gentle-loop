@@ -7,6 +7,8 @@ struct ScheduleBlockInspectorView: View {
     let close: () -> Void
     let saved: () -> Void
     @FocusState private var titleFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +33,8 @@ struct ScheduleBlockInspectorView: View {
                     }
                     field("Type") {
                         HStack(spacing: 0) {
-                            typeButton(.focus, title: "Focus", symbol: "briefcase", color: ScheduleCalendarColor.focus)
+                            typeButton(.focus, title: "Focus", symbol: "briefcase",
+                                       color: ScheduleCalendarColor.focusForeground(colorScheme: colorScheme, contrast: contrast))
                             typeButton(.rest, title: "Rest", symbol: "leaf", color: ScheduleCalendarColor.rest)
                         }
                         .disabled(editor.endOnly)

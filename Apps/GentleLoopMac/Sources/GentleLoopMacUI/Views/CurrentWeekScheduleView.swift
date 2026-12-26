@@ -531,11 +531,12 @@ private struct ScheduleWeekGrid: View {
                         let editable = state.permitsAuthoring
                             && (ScheduleBlockInspector.isEditable(block, in: day.plan, timeZone: state.timeZone, now: state.now)
                                 || ScheduleBlockInspector.isEndEditable(block, in: day.plan, timeZone: state.timeZone, now: state.now))
-                        ScheduleReadOnlyBlock(block: block, face: face)
+                        let text = CurrentWeekScheduleLayout.blockText(height: frame.height)
+                        ScheduleReadOnlyBlock(block: block, face: face, text: text)
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(editor?.original?.id == block.id ? ScheduleCalendarColor.focus : .clear, lineWidth: 2))
                             .frame(width: frame.width, height: frame.height)
                             .clipped()
-                            .modifier(ScheduleBlockHelp(text: face.help))
+                            .modifier(ScheduleBlockHelp(text: state.blockHelp(block, on: day, text: text)))
                             .offset(x: frame.minX, y: frame.minY)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(state.blockAccessibilityLabel(block, on: day))
@@ -550,11 +551,18 @@ private struct ScheduleWeekGrid: View {
                     }
                     if let editor, editor.plan.date == day.id, editor.original == nil,
                        let start = editor.draft.start.minute, let end = editor.draft.endMinute, end > start {
+                        let height = CGFloat(end - start) * CurrentWeekScheduleLayout.pointsPerMinute
+                        let text = CurrentWeekScheduleLayout.blockText(height: height)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(editor.draft.displayTitle).font(.system(size: 11, weight: .medium))
-                            Text(ScheduleBlockInspector.timeRange(start, end)).font(.system(size: 10)).foregroundStyle(.secondary)
+                            if text != .none {
+                                Text(editor.draft.displayTitle).font(.system(size: text == .smallTitle ? 9 : 11, weight: .medium)).lineLimit(1)
+                            }
+                            if text == .titleAndTime {
+                                Text(ScheduleBlockInspector.timeRange(start, end)).font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
                         }
-                        .padding(6).frame(width: layout.dayWidth - 6, height: CGFloat(end - start) * CurrentWeekScheduleLayout.pointsPerMinute, alignment: .topLeading)
+                        .padding(.horizontal, 6).padding(.vertical, text == .titleAndTime ? 6 : 0)
+                        .frame(width: layout.dayWidth - 6, height: height, alignment: text == .titleAndTime ? .topLeading : .leading)
                         .background(ScheduleCalendarColor.focus.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(ScheduleCalendarColor.focus, style: StrokeStyle(lineWidth: 1.5, dash: [4, 2])))
                         .clipped().offset(x: 3, y: CGFloat(start) * CurrentWeekScheduleLayout.pointsPerMinute)
@@ -607,7 +615,8 @@ private struct ScheduleWeekGrid: View {
     }
 }
 
-/// Hover text only where a block names another authored zone.
+/// Hover text where a block names another authored zone or is too short to
+/// show its own time.
 private struct ScheduleBlockHelp: ViewModifier {
     let text: String?
     @ViewBuilder func body(content: Content) -> some View {
@@ -618,39 +627,53 @@ private struct ScheduleBlockHelp: ViewModifier {
 private struct ScheduleReadOnlyBlock: View {
     let block: SelectedDayPlanBlock
     let face: CurrentWeekScheduleState.BlockFace
+    let text: CurrentWeekScheduleLayout.BlockText
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     private var color: Color {
         block.kind == .focus ? ScheduleCalendarColor.focus : ScheduleCalendarColor.rest
     }
+    private var symbolColor: Color {
+        block.kind == .focus ? ScheduleCalendarColor.focusForeground(colorScheme: colorScheme, contrast: contrast) : color
+    }
     var body: some View {
-        GeometryReader { geometry in
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: block.kind == .focus ? "briefcase" : "leaf")
-                    .font(.system(size: 13)).foregroundStyle(color)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 4) {
-                        Text(face.title)
-                            .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                        if let badge = face.zoneBadge {
-                            // The title truncates first; the zone stays readable.
-                            Label(badge, systemImage: "globe")
-                                .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                                .lineLimit(1).fixedSize().layoutPriority(1)
-                        }
-                    }
-                    if geometry.size.height >= CurrentWeekScheduleLayout.blockTimeRowMinimumHeight {
-                        Text(face.timeLabel)
-                            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+        let shape = RoundedRectangle(cornerRadius: text == .none ? 2 : 6)
+        // An overlay keeps the first row at the top when the padding below the
+        // last row does not fit.
+        Color.clear.overlay(alignment: text == .titleAndTime ? .topLeading : .leading) {
+            if text != .none { label }
+        }
+        // Without text, the color alone has to show that a block is here.
+        .background(color.opacity(text == .none ? 0.35 : 0.08), in: shape)
+        .overlay(shape.stroke(color.opacity(0.5), lineWidth: 0.7))
+        .overlay(alignment: .leading) { color.frame(width: 3) }
+        .clipShape(shape)
+        // Keeps the edges of two blocks in a row apart.
+        .padding(.bottom, 1)
+    }
+
+    private var label: some View {
+        HStack(alignment: text == .titleAndTime ? .top : .center, spacing: 6) {
+            Image(systemName: block.kind == .focus ? "briefcase" : "leaf")
+                .font(.system(size: text == .smallTitle ? 8 : 13)).foregroundStyle(symbolColor)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(face.title)
+                        .font(.system(size: text == .smallTitle ? 9 : 11, weight: .medium)).lineLimit(1)
+                    if let badge = face.zoneBadge {
+                        // The title truncates first; the zone stays readable.
+                        Label(badge, systemImage: "globe")
+                            .font(.system(size: text == .smallTitle ? 8 : 9, weight: .semibold)).foregroundStyle(.secondary)
+                            .lineLimit(1).fixedSize().layoutPriority(1)
                     }
                 }
+                if text == .titleAndTime {
+                    Text(face.timeLabel)
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
-            .padding(.horizontal, 8).padding(.vertical, geometry.size.height >= CurrentWeekScheduleLayout.blockTimeRowMinimumHeight ? 8 : 2)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(color.opacity(0.5), lineWidth: 0.7))
-        .overlay(alignment: .leading) { color.frame(width: 3) }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 8).padding(.vertical, text == .titleAndTime ? 8 : 0)
     }
 }
 
@@ -700,4 +723,10 @@ private struct ScheduleNotTrackedPattern: View {
 enum ScheduleCalendarColor {
     static let focus = Color(red: 0.31, green: 0.20, blue: 0.86)
     static let rest = Color(red: 0.43, green: 0.66, blue: 0.33)
+
+    /// Focus as text or a symbol. The violet above is too dark to read on a
+    /// dark surface.
+    static func focusForeground(colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
+        colorScheme == .dark ? DaylightColor.focus(colorScheme: colorScheme, contrast: contrast) : focus
+    }
 }

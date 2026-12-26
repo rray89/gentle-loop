@@ -8,7 +8,7 @@ import GentleLoopCore
 struct M3NativeAutomaticProcessTests {
     @Test("Automatic and early manual survive genuine process handoff without replay delivery", arguments: ["automatic", "early"])
     func reopen(_ writer: String) throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        let scope = try OwnedTestScope.make()
         let bundle = try #require(Bundle(for: NativeAutomaticBundle.self).executableURL)
         func run(_ mode: String) throws -> NativeAutomaticProcessEvidence {
             let child = try OwnedRootProcess(executable: URL(fileURLWithPath: CommandLine.arguments[0]), arguments: [

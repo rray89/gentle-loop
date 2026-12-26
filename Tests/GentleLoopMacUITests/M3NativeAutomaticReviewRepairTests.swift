@@ -177,7 +177,7 @@ struct M3NativeAutomaticReviewRepairTests {
     }
     @Test("Profile-only enrollment survives a different naturally exited process without replay")
     func processEnrollment() throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope(), bundle = try #require(Bundle(for: RepairPrivateBundle.self).executableURL)
+        let scope = try OwnedTestScope.make(), bundle = try #require(Bundle(for: RepairPrivateBundle.self).executableURL)
         func run(_ mode: String) throws -> [String: Any] {
             let child = try OwnedRootProcess(executable: URL(fileURLWithPath: CommandLine.arguments[0]), arguments: [
                 "--test-bundle-path", bundle.path, "--testing-library", "swift-testing", "--filter", "NativeAutomaticProcessEntry/run"

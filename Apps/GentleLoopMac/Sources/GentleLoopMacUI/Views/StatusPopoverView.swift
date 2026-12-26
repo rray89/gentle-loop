@@ -229,11 +229,12 @@ public struct StatusPopoverView: View {
                 Divider()
             }
 
-            Text(todaySummary)
+            todayTotals
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(todaySummary)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
 
@@ -427,6 +428,21 @@ public struct StatusPopoverView: View {
             return L10n.string("status.routine_focus")
         case .schedule:
             return L10n.string("status.scheduled_phase")
+        }
+    }
+
+    /// Two totals per line, so that none is split between lines.
+    private var todayTotals: some View {
+        let totals = TodaySummaryPresentation.components(for: state.todaySummary)
+        return HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(L10n.string("summary.today"))
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 3) {
+                ForEach(Array(stride(from: 0, to: totals.count, by: 2)), id: \.self) { row in
+                    GridRow {
+                        ForEach(totals[row..<min(row + 2, totals.count)], id: \.self) { Text($0).monospacedDigit() }
+                    }
+                }
+            }
         }
     }
 

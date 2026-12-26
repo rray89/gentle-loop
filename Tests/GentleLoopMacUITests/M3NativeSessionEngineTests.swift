@@ -782,7 +782,7 @@ struct M3NativeSessionEngineTests {
 
     @Test("Real same-store different processes naturally exit and recover", arguments: [false, true])
     func crossProcess(clean: Bool) throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        let scope = try OwnedTestScope.make()
         let bundle = try #require(Bundle(for: NativeSessionTestBundle.self).executableURL)
         func run(_ mode: String) throws -> NativeSessionProcessEvidence {
             let log = scope.directory.appending(path: "native-\(mode).log")
@@ -893,7 +893,7 @@ private struct NativeSessionPublicationEvidence: Encodable {
         midnight = try SelectedDayPlanTime.instant(on: first, minute: 1440, in: zone)
         end = try SelectedDayPlanTime.instant(on: second, minute: 1440, in: zone)
         authoredAt = now.addingTimeInterval(-3 * 86400)
-        scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        scope = try OwnedTestScope.make()
         guard case let .owner(a) = try M3ProductionExecutorAdmission.enter(scope: scope) else { throw M3ExecutorAdmissionError.unavailable }
         admission = a
         let root = try #require(scope.isolatedDataRoot)

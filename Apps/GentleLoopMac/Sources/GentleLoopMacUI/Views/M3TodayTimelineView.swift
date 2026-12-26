@@ -11,8 +11,15 @@ struct M3TodayTimelineView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var selectedSegment: M3TodayTimelineSegment?
+    @State private var selected: Selection?
     @State private var detailsExpanded = false
+
+    /// The chart and Timeline details both list a segment; its details open
+    /// beside the one that was clicked.
+    private struct Selection: Equatable {
+        let segmentID: String
+        let inDetails: Bool
+    }
 
     private let laneHeight: CGFloat = 42
     private let chartHeight: CGFloat = 190
@@ -91,8 +98,10 @@ struct M3TodayTimelineView: View {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(.primary.opacity(0.10), lineWidth: 1)
         }
-        .popover(item: $selectedSegment) { segment in
-            segmentDetails(segment)
+        // The details close when the segment moves away from them: on scrolling,
+        // and when the status above the timeline changes height.
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView(axis: .vertical)).minY } action: { _ in
+            selected = nil
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("m3.timeline")
@@ -102,7 +111,26 @@ struct M3TodayTimelineView: View {
         _ presentation: M3TodayTimelinePresentation
     ) -> [M3TodayTimelineSegment] {
         guard presentation.issue != .clockBeforeSnapshot else { return [] }
-        return projection.completedActual + (presentation.openSegment.map { [$0] } ?? [])
+        return (projection.completedActual + (presentation.openSegment.map { [$0] } ?? []))
+            .filter(\.spansDisplayedTime)
+    }
+
+    /// Anchored to the clicked bar or row, so that it opens above it and
+    /// leaves the goals below the timeline in view.
+    private func detailsPopover(_ segment: M3TodayTimelineSegment, inDetails: Bool) -> some ViewModifier {
+        let selection = Selection(segmentID: segment.id, inDetails: inDetails)
+        return SegmentPopover(isPresented: Binding(
+            get: { selected == selection },
+            set: { if !$0, selected == selection { selected = nil } }
+        )) { segmentDetails(segment) }
+    }
+
+    private struct SegmentPopover<Details: View>: ViewModifier {
+        @Binding var isPresented: Bool
+        @ViewBuilder let details: () -> Details
+        func body(content: Content) -> some View {
+            content.popover(isPresented: $isPresented, arrowEdge: .top, content: details)
+        }
     }
 
     private func chart(
@@ -165,12 +193,13 @@ struct M3TodayTimelineView: View {
                 let segmentWidth = max(0, position(end, width: width) - position(start, width: width))
                 if segmentWidth > 0 {
                     Button {
-                        selectedSegment = segment
+                        selected = .init(segmentID: segment.id, inDetails: false)
                     } label: {
                         segmentBar(segment, width: segmentWidth)
                     }
                     .buttonStyle(.plain)
                     .frame(width: segmentWidth, height: laneHeight)
+                    .modifier(detailsPopover(segment, inDetails: false))
                     .offset(x: position(start, width: width))
                     .help(summary(segment))
                     .accessibilityLabel(summary(segment))
@@ -264,7 +293,7 @@ struct M3TodayTimelineView: View {
             Text(laneTitle).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(segments) { segment in
                 Button {
-                    selectedSegment = segment
+                    selected = .init(segmentID: segment.id, inDetails: true)
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: symbol(segment.kind)).frame(width: 16)
@@ -281,6 +310,7 @@ struct M3TodayTimelineView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .modifier(detailsPopover(segment, inDetails: true))
                 .help(summary(segment))
                 .accessibilityLabel(summary(segment))
                 .accessibilityHint("Show the original record and explanation")

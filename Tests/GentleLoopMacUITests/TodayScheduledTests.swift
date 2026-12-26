@@ -43,6 +43,29 @@ struct TodayScheduledTests {
         await h.runner.settleResponseForTesting()
     }
 
+    @Test("A plan saved by another process reaches Today at the next look at the calendar's files")
+    func planSavedElsewhere() async throws {
+        let h = try ExecutorHarness()
+        try await h.setUp([block(.focus, 540, 600)], mode: .automatic)
+        try await h.advance(toMinute: 530)
+        h.makeRunner(pollInterval: 10)
+        h.runner.start()
+        await h.advance(to: h.clock.now.addingTimeInterval(1))
+        #expect(try today(h).timeline.planned.count == 1)
+
+        // As the plan CLI does: nothing tells the app.
+        let plans = try #require(h.store.planCommandService)
+        let plan = try plans.load(for: h.day)
+        _ = try plans.save(blocks: plan.blocks + [block(.rest, 600, 615)], for: h.day,
+                           expectedRevision: plan.revision, within: plans.workday(for: h.day))
+        #expect(h.store.today().scheduled?.timeline.planned.count == 1)
+
+        await h.advance(to: h.clock.now.addingTimeInterval(11))
+        for _ in 0..<20 where h.store.today().scheduled?.timeline.planned.count == 1 { await Task.yield() }
+        #expect(h.store.today().scheduled?.timeline.planned.count == 2)
+        await h.close()
+    }
+
     @Test("A day follows its plan: status, both lanes and goals agree")
     func automaticDay() async throws {
         let h = try await harness([block(.focus, 540, 600, "Design review"), block(.rest, 600, 615), block(.focus, 660, 700)],

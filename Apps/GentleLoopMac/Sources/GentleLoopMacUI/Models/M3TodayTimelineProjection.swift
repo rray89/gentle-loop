@@ -77,6 +77,13 @@ struct M3TodayTimelineSegment: Equatable, Sendable, Identifiable {
     let source: M3TodayTimelineSource
     let explanation: String
 
+    /// False when it starts and ends within one second of the clock, such as
+    /// the moment between a crash and the next launch: it would be listed with
+    /// the same start and end time.
+    var spansDisplayedTime: Bool {
+        start.timeIntervalSinceReferenceDate.rounded(.down) != end.timeIntervalSinceReferenceDate.rounded(.down)
+    }
+
     var recordID: UUID {
         switch source {
         case let .planned(value): value.occurrenceID

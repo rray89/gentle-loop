@@ -131,6 +131,16 @@ case "gone":
     guard wait(Double(argument(3)) ?? 10, until: { find(argument(2), in: pid) == nil }) else {
         fail("still there: \(argument(2))")
     }
+case "scroll": // `scroll <pid> <key> <lines>`: the wheel over that element
+    let bounds = frame(waited(for: argument(2), in: pid))
+    let point = CGPoint(x: bounds.midX, y: bounds.midY)
+    CGWarpMouseCursorPosition(point)
+    usleep(200_000)
+    for _ in 0..<abs(Int32(argument(3)) ?? 0) {
+        CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                wheel1: (Int32(argument(3)) ?? 0).signum(), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
 case "close": // a window, by its close button
     let app = AXUIElementCreateApplication(pid)
     guard let window = (value(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { text($0, kAXTitleAttribute) == argument(2) }),

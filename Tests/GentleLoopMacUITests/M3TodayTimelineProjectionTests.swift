@@ -70,6 +70,17 @@ struct M3TodayTimelineProjectionTests {
         #expect(projection.hiddenExecutionCount == 0)
     }
 
+    @Test("Only a segment inside one second of the clock would show equal start and end times", arguments: [
+        (10.2, 10.9, false), (10.9, 11.1, true), (10.0, 11.0, true), (10.0, 10.999, false),
+    ])
+    func segmentsWithinOneSecond(start: Double, end: Double, isListed: Bool) throws {
+        let fixture = try TimelineProjectionFixture()
+        let records = [fixture.actual(.idle, from: 0, to: start), fixture.actual(.unknown, from: start, to: end)]
+        let unknown = try #require(try fixture.project(records, at: end).completedActual.last)
+        #expect(unknown.kind == .unknown)
+        #expect(unknown.spansDisplayedTime == isListed)
+    }
+
     @Test("Visibility uses the source duration before clipping and preserves evidence")
     func sourceDurationPrecedesClipping() throws {
         let fixture = try TimelineProjectionFixture()

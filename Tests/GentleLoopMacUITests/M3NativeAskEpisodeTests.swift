@@ -478,7 +478,7 @@ struct M3NativeAskEpisodeTests {
 
     @Test("Natural exit and genuine new process recover Pending/claim without resend", arguments: [false, true])
     func crossProcess(_ clean: Bool) throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        let scope = try OwnedTestScope.make()
         let bundle = try #require(Bundle(for: NativeAskTestBundle.self).executableURL)
         func run(_ mode: String) throws -> NativeAskProcessEvidence {
             let child = try OwnedRootProcess(executable: URL(fileURLWithPath: CommandLine.arguments[0]), arguments: [

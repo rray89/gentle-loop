@@ -86,6 +86,14 @@ add_block() {
   drive add-block "$APP_PID" && drive click "$APP_PID" Focus && drive click "$APP_PID" Save && drive gone "$APP_PID" Save 5 &&
     drive has "$APP_PID" "schedule.current-week.block.*" 10
 }
+open_details() {
+  drive click "$APP_PID" gl.nav.today && drive click "$APP_PID" "m3.timeline.planned-*" &&
+    drive has "$APP_PID" "Recorded start*" 5
+}
+scroll_details_away() {
+  drive scroll "$APP_PID" "m3.timeline.planned-*" -3 &&
+    drive gone "$APP_PID" "Recorded start*" 3
+}
 start_from_card() {
   drive click "$APP_PID" gl.prompt.start && drive gone "$APP_PID" gl.prompt.root 3
 }
@@ -115,6 +123,8 @@ if (( FAILED == 0 )); then
   check 04-settings "Settings opens" drive has "$APP_PID" Appearance 10
   drive close "$APP_PID" Settings
   check 05-block "A Focus block added in Schedule appears there" add_block
+  check 05a-details "A planned block in Today shows its details" open_details
+  check 05b-details-scrolled "Scrolling Today closes them" scroll_details_away
   check 06-card "Its card appears when the block starts" drive has "$APP_PID" gl.prompt.start 480
   check 07-started "Start closes the card" start_from_card
   check 08-killed "After being killed the app opens with the same plan" after_kill

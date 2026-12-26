@@ -111,7 +111,7 @@ import GentleLoopCore
     }
 
     init() throws {
-        scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        scope = try OwnedTestScope.make()
         guard case let .owner(owner) = try M3ProductionExecutorAdmission.enter(scope: scope) else {
             throw M3ExecutorAdmissionError.unavailable
         }
@@ -162,13 +162,14 @@ import GentleLoopCore
         _ = try plans.save(blocks: blocks, for: day, expectedRevision: 0, within: plans.workday(for: day))
     }
 
-    func makeRunner() {
+    func makeRunner(pollInterval: TimeInterval? = nil) {
         let monitor = SystemDeadlinePresenceMonitor(workspaceCenter: NotificationCenter(), distributedCenter: NotificationCenter(),
             systemCenter: NotificationCenter(), queryScreenLockState: { false }, readClock: { [clock] in clock.read() })
         let windows = self.windows
         runner = ScheduledPlanExecutor(store: store, scope: scope, executor: admission, clock: { [clock] in clock.read() },
             presence: monitor, scheduler: scheduler, presenter: presenter,
-            makeScreen: { M3ScheduledRestScreen(producer: $0, timeZone: $1, displaySelection: $2, windows: windows) })
+            makeScreen: { M3ScheduledRestScreen(producer: $0, timeZone: $1, displaySelection: $2, windows: windows) },
+            pollInterval: pollInterval)
     }
 
     func instant(_ minute: Int, on date: SelectedDayPlanDate? = nil) throws -> Date {

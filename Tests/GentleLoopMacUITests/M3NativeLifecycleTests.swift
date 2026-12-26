@@ -379,7 +379,7 @@ extension M3NativeLifecycleTests {
 
     @Test("Natural helper exit then same-store new source baseline; no reseed/signals", arguments: ["away", "unproved"])
     func naturalReopen(mode: String) throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        let scope = try OwnedTestScope.make()
         let bundle = try #require(Bundle(for: NativeLifecycleBundle.self).executableURL)
         func run(_ stage: String) throws -> NativeLifecycleProcessEvidence {
             let log = scope.directory.appending(path: "lifecycle-\(stage).log")

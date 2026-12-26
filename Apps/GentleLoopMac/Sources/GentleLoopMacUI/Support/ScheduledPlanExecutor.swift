@@ -1178,7 +1178,12 @@ public final class ScheduledPlanExecutor {
         schedule("poll", after: pollInterval) { [weak self] in
             guard let self else { return }
             let stamp = currentStamp()
-            if stamp != pollStamp { calendarMayHaveChanged() }
+            if stamp != pollStamp {
+                calendarMayHaveChanged()
+                // Today and the panel show a plan the CLI saved now, rather
+                // than when their own copy is a minute old.
+                store?.schedulePanelPlanRead()
+            }
             if phase == .paused { recordPause() }
             schedulePoll()
         }

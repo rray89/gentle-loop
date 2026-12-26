@@ -178,7 +178,7 @@ final class GentleLoopPlanCLIProcessTests: XCTestCase {
 
     #if DEBUG
     func testBundledCLIOnPATHStaysInItsCalendarAndFreezesProposalsDuringExecution() throws {
-        let scope = try M3ExecutorLaunchScope.makeOwnedTestScope()
+        let scope = try OwnedTestScope.make()
         defer { try? FileManager.default.removeItem(at: scope.directory) }
         let root = try XCTUnwrap(scope.isolatedDataRoot)
         try persistEnabledConfiguration(at: root)

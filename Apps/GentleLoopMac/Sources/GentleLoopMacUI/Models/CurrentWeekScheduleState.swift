@@ -145,6 +145,15 @@ public struct CurrentWeekScheduleState: Equatable, Sendable {
         )
     }
 
+    /// Hover text for a block. One too short to show its time names everything
+    /// it leaves out, starting with its type.
+    func blockHelp(_ block: SelectedDayPlanBlock, on day: Day, text: CurrentWeekScheduleLayout.BlockText) -> String? {
+        let face = blockFace(block, on: day)
+        guard text != .titleAndTime else { return face.help }
+        let type = block.kind == .focus ? "Focus" : "Rest"
+        return "\(face.title == type ? type : "\(type): \(face.title)"), \(face.help ?? face.timeLabel)"
+    }
+
     /// A compact zone name for a narrow block: the identifier's last place.
     static func zoneBadge(_ identifier: String) -> String {
         (identifier.split(separator: "/").last.map(String.init) ?? identifier)
@@ -180,6 +189,10 @@ struct CurrentWeekScheduleLayout: Equatable {
     static let pointsPerMinute: CGFloat = 1.2
     /// Shorter blocks show only their first row (title and any zone badge).
     static let blockTimeRowMinimumHeight: CGFloat = 38
+    /// Blocks keep their true height, so text that does not fit is left out
+    /// instead of being cut off against the next block.
+    static let blockTitleMinimumHeight: CGFloat = 17
+    static let blockSmallTitleMinimumHeight: CGFloat = 12
     static let gridHeight: CGFloat = 1_440 * pointsPerMinute
 
     let viewport: CGSize
@@ -192,6 +205,14 @@ struct CurrentWeekScheduleLayout: Equatable {
             x: min(max(0, (CGFloat(dayIndex) + 0.5) * dayWidth - viewport.width / 2), max(0, gridWidth - viewport.width)),
             y: min(max(0, CGFloat(minute) * Self.pointsPerMinute - viewport.height * 0.4), max(0, Self.gridHeight - viewport.height))
         )
+    }
+
+    enum BlockText: Equatable { case none, smallTitle, title, titleAndTime }
+
+    static func blockText(height: CGFloat) -> BlockText {
+        if height >= blockTimeRowMinimumHeight { return .titleAndTime }
+        if height >= blockTitleMinimumHeight { return .title }
+        return height >= blockSmallTitleMinimumHeight ? .smallTitle : .none
     }
 
     func blockFrame(_ block: SelectedDayPlanBlock) -> CGRect {

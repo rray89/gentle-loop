@@ -104,7 +104,7 @@ final class M3TodayGoalsRenderingTests: XCTestCase {
         window.displayIfNeeded()
         let bitmap = try XCTUnwrap(host.offscreenBitmap(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let output = URL(fileURLWithPath: "/private/tmp/gentle-loop-a22-\(name)-\(UUID()).png")
+        let output = URL(fileURLWithPath: "/private/tmp/gentle-loop-a22-\(name).png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: output)
         print("A22 offscreen capture: \(output.path)")
         XCTAssertFalse(window.isVisible, "An offscreen render must not order a window onto the desktop")
