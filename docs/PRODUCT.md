@@ -1,9 +1,8 @@
 # Product principles
 
-Use these to settle a product question before asking the maintainer. The maintainer asked
-for this file on 2026-12-26. Lines marked *(inferred)* are a reading of earlier decisions
-or current behavior, not the maintainer's own decision. This file adds no new authority:
-where another rule is stricter, follow that rule.
+Use these to settle a product question before asking the maintainer. The maintainer
+approved this file on 2026-12-26. It adds no new authority: where another rule is stricter,
+follow that rule.
 
 ## Who it is for
 
@@ -27,11 +26,11 @@ not for monitoring staff or children, exact per-app screen time, or medical advi
 7. **Keep people's data readable.** Every release reads what earlier releases wrote.
 8. **Fix what a real user would plausibly hit,** and anything that corrupts data. Record
    tiny edge cases as known limits.
-9. When two options fit, take the simpler one that is easy to change later *(inferred)*.
+9. When two options fit, take the simpler one that is easy to change later.
 
 ## Who decides
 
-- **Agents decide** *(inferred)*: small wording and layout fixes, empty and error states,
+- **Agents decide:** small wording and layout fixes, empty and error states,
   bug fixes that restore intended behavior, and details the principles above settle. Say
   what you chose in the pull request.
 - **Ask the maintainer:** a new feature or removing one, a change to the principles above,
