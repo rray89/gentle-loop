@@ -4,7 +4,7 @@ What the interface follows today, for keeping new work consistent. For what the 
 do, see [PRODUCT.md](PRODUCT.md). Current pictures are in
 [assets/screenshots](assets/screenshots/README.md).
 
-## Decided
+## Rules
 
 - **Look.** The style is called Daylight Current: warm, light surfaces, restrained accents
   and two flowing lines. Dark mode is the same design on dark surfaces, not a second one.
@@ -24,9 +24,7 @@ do, see [PRODUCT.md](PRODUCT.md). Current pictures are in
 - **The app icon** is the Rhythm ring; Intervals is an optional shape. The menu-bar mark is
   one color and follows the menu bar.
 
-## Inferred from the code
-
-These describe what the code does. Nobody has approved them as rules.
+## Conventions in the code
 
 - Shared colors and the orange main button are in
   [`DaylightTheme.swift`](../Apps/GentleLoopMac/Sources/GentleLoopMacUI/Design/DaylightTheme.swift).
@@ -35,12 +33,9 @@ These describe what the code does. Nobody has approved them as rules.
 - Standard macOS controls come first. The most important action gets the one filled button.
 - Focus uses a briefcase and Rest a leaf in Schedule and Today.
 
-## Not settled
+## Where screens differ
 
 - **Rest has two colors:** green in Schedule and Today, orange in the menu-bar panel, prompts
-  and break screen. Match the screen you are changing; do not unify them without asking.
+  and break screen. Match the screen you are changing.
 - **The main button varies too:** purple in Schedule and Today, orange in the menu-bar panel,
   prompts and break screen, and the system accent in setup and Settings. The same applies.
-- Open questions about behavior are listed in [PRODUCT.md](PRODUCT.md).
-
-Ask the maintainer before changing anything under Decided or settling anything here.

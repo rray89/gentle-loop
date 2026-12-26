@@ -4,7 +4,7 @@ Read the file that covers your change before you start:
 
 | File | Read it before |
 | --- | --- |
-| [PRODUCT.md](docs/PRODUCT.md) | deciding or asking about what the app should do |
+| [PRODUCT.md](docs/PRODUCT.md) | deciding what the app should do |
 | [SECURITY.md](docs/SECURITY.md) | touching stored data, running the app, or sharing a log, screenshot or example |
 | [DESIGN.md](docs/DESIGN.md) | changing anything a person sees |
 
