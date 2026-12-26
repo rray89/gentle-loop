@@ -5,6 +5,7 @@ import Vision
 import XCTest
 
 import GentleLoopCore
+import GentleLoopDesign
 @testable import GentleLoopMacUI
 
 /// Mounted production-view raster evidence for the secondary-display cover
@@ -40,6 +41,43 @@ final class ScheduledRestPresentationRenderingTests: XCTestCase {
         for point in [CGPoint(x: 10, y: 10), CGPoint(x: 320, y: 200), CGPoint(x: 630, y: 390)] {
             let color = try XCTUnwrap(bitmap.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
             XCTAssertLessThan(color.brightnessComponent, 0.15, "The cover is dim at \(point)")
+        }
+    }
+
+    func testBreakControlsStayClearOfTheDock() async throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 1_200, height: 800)
+        let dock: CGFloat = 160
+        let state = BreakPresentationViewState(
+            phaseID: UUID(), remainingSeconds: 300, guidance: .lookFartherAway,
+            extensionOptionsMinutes: [1, 5], isExtended: false,
+            ambientSnapshot: AmbientSnapshotResolver.resolve(at: now, timeZone: TimeZone(secondsFromGMT: 0)!),
+            isBreakPreview: false)
+        let window = SystemBreakPresentationWindow(
+            displayID: 1, frame: frame,
+            makeContent: { isControl in
+                AnyView(BreakPresentationView(state: state, showsPrimaryControls: isControl, send: { _ in })
+                    .environment(\.colorScheme, .light)
+                    .environment(\.locale, Locale(identifier: "en_US")))
+            },
+            onEmergencyEscape: {},
+            systemUIInsets: { EdgeInsets(top: 30, leading: 0, bottom: dock, trailing: 0) })
+        defer { window.closeAndRelease() }
+        window.update(frame: frame, isControlDisplay: true)
+        XCTAssertFalse(window.isVisible, "No render window may be ordered onto the user's desktop")
+
+        let view = try XCTUnwrap(window.contentView)
+        XCTAssertEqual(view.bounds.size, frame.size, "The break screen still covers the whole display")
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.offscreenBitmap(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try save(bitmap, name: "break-controls-above-dock")
+        let lines = try recognizedLines(bitmap)
+        for label in ["Focus Now", "+1 minute", "+5 minutes", "Switch to On-screen"] {
+            let line = try XCTUnwrap(lines.first { $0.text.contains(label) }, "\(label) is not in \(lines)")
+            XCTAssertGreaterThan(line.bottom * frame.height, dock, "\(label) is under the Dock")
         }
     }
 
@@ -125,15 +163,21 @@ final class ScheduledRestPresentationRenderingTests: XCTestCase {
     }
 
     private func recognizedText(_ bitmap: NSBitmapImageRep) throws -> String {
+        try recognizedLines(bitmap).map { $0.text }
+            .joined(separator: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+    }
+
+    /// `bottom` is a share of the picture's height, counted from its lower edge.
+    private func recognizedLines(_ bitmap: NSBitmapImageRep) throws -> [(text: String, bottom: CGFloat)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US"]
         try VNImageRequestHandler(cgImage: try XCTUnwrap(bitmap.cgImage)).perform([request])
-        return (request.results ?? [])
-            .compactMap { $0.topCandidates(1).first?.string }
-            .joined(separator: " ")
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return (request.results ?? []).compactMap { result in
+            result.topCandidates(1).first.map { (text: $0.string, bottom: result.boundingBox.minY) }
+        }
     }
 }
 #endif

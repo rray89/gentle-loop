@@ -674,6 +674,32 @@ struct SystemBreakPresentationWindowTests {
 
         #expect(hostedContent.value == nil)
     }
+
+    @Test("System UI insets are the edges the menu bar and the Dock cover")
+    func systemUIInsets() {
+        // A display to the left of the main one, with the menu bar on top.
+        let frame = CGRect(x: -1_920, y: 100, width: 1_920, height: 1_080)
+        func insets(_ visibleFrame: CGRect) -> EdgeInsets {
+            SystemBreakPresentationDisplays.systemUIInsets(
+                frame: frame,
+                visibleFrame: visibleFrame
+            )
+        }
+
+        #expect(insets(frame) == EdgeInsets())
+        #expect(
+            insets(CGRect(x: -1_920, y: 194, width: 1_920, height: 956))
+                == EdgeInsets(top: 30, leading: 0, bottom: 94, trailing: 0)
+        )
+        #expect(
+            insets(CGRect(x: -1_840, y: 100, width: 1_840, height: 1_050))
+                == EdgeInsets(top: 30, leading: 80, bottom: 0, trailing: 0)
+        )
+        #expect(
+            insets(CGRect(x: -1_920, y: 100, width: 1_840, height: 1_050))
+                == EdgeInsets(top: 30, leading: 0, bottom: 0, trailing: 80)
+        )
+    }
 }
 
 @Suite("Break presentation display coordination")
