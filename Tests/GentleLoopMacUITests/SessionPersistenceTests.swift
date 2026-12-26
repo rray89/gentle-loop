@@ -960,8 +960,12 @@ struct SessionPersistenceTests {
             kind: .focus,
             source: .manual,
             clockAnchor: IntentClockAnchor(
-                wallStartedAt: initialReading.wallTime,
-                continuousStartedAt: initialReading.continuousTime,
+                wallStartedAt: initialReading.wallTime
+                    .addingTimeInterval(-60),
+                continuousStartedAt: ContinuousClockReading(
+                    scopeID: activeScopeID,
+                    seconds: 440
+                ),
                 plannedDuration: 3_000
             )
         )

@@ -99,6 +99,9 @@ rest_now() {
 plug_in() { "$TOOLS/second-display" & DISPLAY_PID=$!; drive covers "$APP_PID" 2; }
 unplug() { kill "$DISPLAY_PID"; wait "$DISPLAY_PID" 2>/dev/null; DISPLAY_PID=""; drive covers "$APP_PID" 1; }
 end_rest() { drive click "$APP_PID" gl.break.focus-now && drive covers "$APP_PID" 0; }
+# At once, so that the app is killed before it saves its first checkpoint.
+kill_and_open() { kill -KILL "$APP_PID" && sleep 1 && open_app && drive has "$APP_PID" gl.nav.today 20; }
+rest_killed() { rest_now && kill_and_open; }
 open_again() { drive quit "$APP_PID" && open_app && drive has "$APP_PID" gl.nav.today 20; }
 no_crash() { ! ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep "^Gentle Loop"; }
 
@@ -119,9 +122,11 @@ if (( FAILED == 0 )); then
   check 10-second-display "A display plugged in during a Rest is covered too" plug_in
   check 11-unplugged "Unplugging it leaves one break screen" unplug
   check 12-focus-now "Focus Now ends the break screen" end_rest
-  check 13-reopened "The app quits and opens again" open_again
+  check 13-focus-killed "Killed right after Focus Now, the app opens" kill_and_open
+  check 14-rest-killed "Killed right after Rest Now, the app opens" rest_killed
+  check 15-reopened "The app quits and opens again" open_again
 fi
-check 14-no-crash "No crash report" no_crash
+check 16-no-crash "No crash report" no_crash
 
 log show --last 20m --info --style compact \
   --predicate 'subsystem == "com.gentleloop.mac"' > "$OUT/app-log.txt" 2>&1

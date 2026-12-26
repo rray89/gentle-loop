@@ -313,6 +313,64 @@ struct SessionReducerTests {
         #expect(replay.state == first.state)
     }
 
+    @Test("Recovery records nothing for an intent last seen at its own start")
+    func recoveryDropsAnIntentNeverSeenRunning() {
+        let start = ClockReading(
+            wallTime: Date(timeIntervalSince1970: 20_000),
+            continuousTime: ContinuousClockReading(
+                scopeID: UUID(uuidString: "00000000-0000-0000-0000-000000000601")!,
+                seconds: 100
+            )
+        )
+        let launch = ClockReading(
+            wallTime: Date(timeIntervalSince1970: 20_030),
+            continuousTime: ContinuousClockReading(
+                scopeID: UUID(uuidString: "00000000-0000-0000-0000-000000000602")!,
+                seconds: 5
+            )
+        )
+        let started = SessionReducer.reduce(
+            SessionState(
+                activeIntent: nil,
+                automation: .running,
+                completedIntents: [],
+                routineCompletedFocusCount: 0,
+                commandResultsByID: [:]
+            ),
+            command: SessionCommand(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000603")!,
+                clock: start,
+                action: .startManualIntent(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000604")!,
+                    kind: .focus,
+                    duration: 600
+                )
+            )
+        )
+        #expect(started.state.activeIntent != nil)
+
+        for action in [
+            SessionAction.reconcileUncleanRelaunch(UncleanRelaunchContext(
+                lastDurableObservation: start,
+                greatestTrustedWallTime: start.wallTime
+            )),
+            .reconcileClockDiscontinuity(lastTrustedObservation: start),
+        ] {
+            let result = SessionReducer.reduce(
+                started.state,
+                command: SessionCommand(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000605")!,
+                    clock: launch,
+                    action: action
+                )
+            )
+
+            #expect(result.result == .applied)
+            #expect(result.state.activeIntent == nil)
+            #expect(result.state.completedIntents.isEmpty)
+        }
+    }
+
     @Test("A relaunch below the trusted wall high-water closes as a clock discontinuity")
     func relaunchAfterWallRollbackClosesAsDiscontinuity() {
         let priorScopeID = UUID(uuidString: "00000000-0000-0000-0000-000000000047")!
