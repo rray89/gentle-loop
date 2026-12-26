@@ -8,6 +8,9 @@ import GentleLoopCore
 enum M3ActualDeletionRule: Equatable, Sendable {
     case historyClear(cutoff: Date)
     case retention(policy: HistoryRetentionPolicy, through: Date)
+    /// Also removes the open interval of an execution that recovery dropped
+    /// because it was never seen running after its start.
+    indirect case unobserved(executionID: UUID, otherwise: M3ActualDeletionRule)
 
     func authorizesRemoval(of interval: M3ActualInterval) -> Bool {
         switch self {
@@ -30,6 +33,9 @@ enum M3ActualDeletionRule: Equatable, Sendable {
                 timeZoneIdentifier:
                     interval.workdaySnapshot?.timeZoneIdentifier
             )
+        case let .unobserved(executionID, otherwise):
+            return (interval.endedAt == nil && interval.executionID == executionID)
+                || otherwise.authorizesRemoval(of: interval)
         }
     }
 }

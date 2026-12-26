@@ -163,29 +163,34 @@ public final class M3SessionSnapshotStore:
                 actualIntervals: try Self.actuals(from: snapshot),
                 expectedRevision: expected,
                 deletingActuals: { priorData in
-                let priorDeletionAt: Date?
-                if let priorData {
-                    priorDeletionAt = try JSONDecoder().decode(
+                let prior = try priorData.map {
+                    try JSONDecoder().decode(
                         SessionSnapshot.self,
-                        from: priorData
-                    ).migratedToCurrentSchema().state.historyDeletionAt
-                } else {
-                    priorDeletionAt = nil
+                        from: $0
+                    ).migratedToCurrentSchema()
                 }
                 if
                     let cutoff = snapshot.state.historyDeletionAt,
-                    cutoff != priorDeletionAt
+                    cutoff != prior?.state.historyDeletionAt
                 {
                     guard permitsLegacyHistoryManagement else {
                         throw M3HistoryRetentionError.contextUnavailable
                     }
                     return .historyClear(cutoff: cutoff)
                 }
-                return .retention(
+                let retention = M3ActualDeletionRule.retention(
                     policy: permitsLegacyHistoryManagement
                         ? snapshot.state.historyRetentionPolicy : .forever,
                     through: snapshot.greatestTrustedWallTime
                 )
+                if
+                    let prior,
+                    let open = prior.state.activeIntent,
+                    !open.wasObservedRunning(at: prior.lastDurableObservation)
+                {
+                    return .unobserved(executionID: open.id, otherwise: retention)
+                }
+                return retention
                 }
             )
         } catch {

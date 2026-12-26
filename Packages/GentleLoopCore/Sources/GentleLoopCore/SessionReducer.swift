@@ -669,7 +669,7 @@ public enum SessionReducer {
             guard nextState.activeIntent != nil else {
                 return applied(nextState, commandID: command.id)
             }
-            RoutineSessionReducer.closeActiveIntent(
+            closeRecoveredIntent(
                 &nextState,
                 at: lastTrustedObservation,
                 reason: .clockDiscontinuity
@@ -735,7 +735,7 @@ public enum SessionReducer {
             guard nextState.activeIntent != nil else {
                 return applied(nextState, commandID: command.id)
             }
-            RoutineSessionReducer.closeActiveIntent(
+            closeRecoveredIntent(
                 &nextState,
                 at: context.lastDurableObservation,
                 reason: reason
@@ -749,6 +749,27 @@ public enum SessionReducer {
             nextState.protectionSuppression = nil
         }
         return applied(nextState, commandID: command.id)
+    }
+
+    /// Closes the intent a recovery found open. One that was never seen running
+    /// after its start is not recorded: it has no length, and the store refuses
+    /// a record without one.
+    private static func closeRecoveredIntent(
+        _ state: inout SessionState,
+        at observation: ClockReading,
+        reason: TerminalReason
+    ) {
+        guard let intent = state.activeIntent else {
+            return
+        }
+        RoutineSessionReducer.closeActiveIntent(
+            &state,
+            at: observation,
+            reason: reason
+        )
+        if !intent.wasObservedRunning(at: observation) {
+            state.completedIntents.removeAll { $0.intent.id == intent.id }
+        }
     }
 
     private static func closeProductionState(
