@@ -758,7 +758,7 @@ enum RoutineSessionReducer {
         closeActiveIntent(
             &state,
             intent: intent,
-            endedAt: eventDate(for: intent, at: reading),
+            endedAt: intent.endDate(observedAt: reading),
             reason: reason
         )
     }
@@ -848,24 +848,6 @@ enum RoutineSessionReducer {
             || state.completedRoutineOccurrences.contains {
                 $0.occurrence.id == id
             }
-    }
-
-    private static func eventDate(
-        for intent: Intent,
-        at reading: ClockReading
-    ) -> Date {
-        let anchor = intent.clockAnchor
-        guard
-            anchor.continuousStartedAt.scopeID
-                == reading.continuousTime.scopeID
-        else {
-            return reading.wallTime
-        }
-        return anchor.wallStartedAt.addingTimeInterval(
-            anchor.elapsedDurationBeforeContinuousAnchor
-                + reading.continuousTime.seconds
-                - anchor.continuousStartedAt.seconds
-        )
     }
 
     private static func isFinite(_ date: Date) -> Bool {

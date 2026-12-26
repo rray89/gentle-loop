@@ -221,6 +221,28 @@ public struct Intent: Codable, Equatable, Identifiable, Sendable {
                 - elapsed
         )
     }
+
+    /// The end this intent has when `reading` is the last time it was seen
+    /// running.
+    public func endDate(observedAt reading: ClockReading) -> Date {
+        guard
+            clockAnchor.continuousStartedAt.scopeID
+                == reading.continuousTime.scopeID
+        else {
+            return reading.wallTime
+        }
+        return clockAnchor.wallStartedAt.addingTimeInterval(
+            clockAnchor.elapsedDurationBeforeContinuousAnchor
+                + reading.continuousTime.seconds
+                - clockAnchor.continuousStartedAt.seconds
+        )
+    }
+
+    /// Whether `reading` shows the intent running for any time at all. A
+    /// recovery whose last saved reading does not has no length to record.
+    public func wasObservedRunning(at reading: ClockReading) -> Bool {
+        endDate(observedAt: reading) > startedAt
+    }
 }
 
 public enum TerminalReason: String, Codable, Equatable, Sendable {

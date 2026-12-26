@@ -1107,6 +1107,115 @@ struct M3DataFoundationTests {
         #expect(try sessionStore.load()?.state.historyRetentionPolicy == .thirtyDays)
     }
 
+    @Test(
+        "A kill before the first checkpoint after Focus Now or Rest Now still reopens",
+        arguments: [IntentKind.focus, .timedRest]
+    )
+    func killBeforeFirstCheckpointReopens(kind: IntentKind) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let repository = try CoreDataM3DataRepository.open(
+            storeURL: fixture.storeURL
+        )
+        let initial = emptySessionSnapshot(at: 1_000)
+        try repository.install(M3DataSnapshot(
+            plannedOccurrences: [],
+            actualIntervals: [],
+            runtime: M3RuntimeState(
+                deviceID: id(140),
+                configuration: try validConfigurationData(),
+                session: try JSONEncoder().encode(initial),
+                onboarding: nil,
+                activeExecutionID: nil
+            ),
+            quarantine: []
+        ))
+        func reading(_ seconds: TimeInterval, scope: Int) -> ClockReading {
+            ClockReading(
+                wallTime: date(seconds),
+                continuousTime: ContinuousClockReading(
+                    scopeID: id(scope), seconds: seconds
+                )
+            )
+        }
+        func launch(at seconds: TimeInterval, scope: Int) throws -> SessionPersistenceCoordinator {
+            try SessionPersistenceCoordinator.open(
+                fileStore: try M3SessionSnapshotStore(repository: repository),
+                initialState: initial.state,
+                launchReading: reading(seconds, scope: scope),
+                timeZoneIdentifier: "GMT",
+                makeID: UUID.init
+            )
+        }
+
+        let first = try launch(at: 1_100, scope: 141)
+        _ = try await first.process(SessionCommand(
+            id: id(142),
+            clock: reading(1_200, scope: 141),
+            action: .startManualIntent(id: id(143), kind: kind, duration: 600)
+        ))
+        #expect(
+            try repository.loadSnapshot().actualIntervals.map(\.executionID)
+                == [id(143)]
+        )
+
+        // Nothing is saved between the start and the kill.
+        let second = try launch(at: 1_230, scope: 144)
+        #expect(second.launchState.activeIntent == nil)
+        #expect(second.launchState.completedIntents.isEmpty)
+        let recovered = try repository.loadSnapshot()
+        #expect(recovered.actualIntervals.isEmpty)
+        #expect(recovered.runtime?.activeExecutionID == nil)
+
+        // The app goes on recording, and a later launch opens too.
+        _ = try await second.process(SessionCommand(
+            id: id(145),
+            clock: reading(1_300, scope: 144),
+            action: .startManualIntent(id: id(146), kind: kind, duration: 600)
+        ))
+        try await second.checkpoint(
+            at: reading(1_360, scope: 144), timeZoneIdentifier: "GMT"
+        )
+        let third = try launch(at: 1_400, scope: 147)
+        #expect(third.launchState.completedIntents.map(\.endedAt) == [date(1_360)])
+        let actuals = try repository.loadSnapshot().actualIntervals
+        #expect(actuals.map(\.executionID) == [id(146)])
+        #expect(actuals.map(\.endedAt) == [date(1_360)])
+    }
+
+    @Test("An open Actual that was seen running cannot disappear from a save")
+    func observedOpenActualCannotDisappear() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let repository = try CoreDataM3DataRepository.open(
+            storeURL: fixture.storeURL
+        )
+        let persisted = activeSessionSnapshot(
+            executionID: id(150), startedAt: 1_000, observedAt: 1_001
+        )
+        try repository.install(M3DataSnapshot(
+            plannedOccurrences: [],
+            actualIntervals: try M3SessionSnapshotStore.actuals(from: persisted),
+            runtime: M3RuntimeState(
+                deviceID: id(151),
+                configuration: try validConfigurationData(),
+                session: try JSONEncoder().encode(persisted),
+                onboarding: nil,
+                activeExecutionID: id(150)
+            ),
+            quarantine: []
+        ))
+        let store = try M3SessionSnapshotStore(repository: repository)
+
+        #expect(throws: M3DataRepositoryError.invalidActualInterval) {
+            try store.save(emptySessionSnapshot(at: 1_100))
+        }
+        #expect(
+            try repository.loadSnapshot().actualIntervals.map(\.executionID)
+                == [id(150)]
+        )
+    }
+
     @Test("Unmanaged M3 retains the original clear semantics for an open compatibility Actual")
     func clearHistoryPersistsWithOpenActual() throws {
         let fixture = try Fixture()
