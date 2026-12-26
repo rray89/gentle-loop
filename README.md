@@ -72,6 +72,10 @@ target against the Release build, and checks that no Debug-only fixture reaches
 the Release app. Details are in
 [Tests/README.md](Tests/README.md).
 
+A pull request that changes the app also runs the [UI check](.github/workflows/ui-check.yml):
+on a hosted Mac it takes the real app from first-run setup to a break screen on
+two displays, and keeps a screenshot of every step.
+
 ## How the code is organised
 
 | Path | Contents |

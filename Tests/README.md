@@ -39,6 +39,23 @@ env "$(python3 script/ci/test_shards.py plan --shard 1 --of 4)" \
 A push to `main` skips the tests when a pull request of this repository passed
 on exactly the same files in the last 7 days.
 
+## The UI check
+
+`script/ui-check/run.sh` uses the Debug app on a hosted Mac: first-run setup, the
+menu-bar panel, Settings, a Focus block added in Schedule, its card, Start, a
+kill and reopen, and a break screen on one and two displays. It operates the app
+from outside with posted mouse events and reads the screen through
+accessibility, on an empty folder that it deletes afterwards. It refuses to run
+outside CI because it takes over the pointer.
+
+It waits up to eight minutes for the block to start, since Schedule starts blocks
+on a multiple of five minutes. The run keeps a screenshot of every step for 14
+days, and the accessibility tree of a step that failed.
+
+It cannot judge how a prompt feels, and it does not cover a real lock and
+unlock, sleep, physical displays or other apps in full screen. Check those by
+hand.
+
 ## Fixture boundaries
 
 Keep configuration-independent behavior in both builds.
