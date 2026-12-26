@@ -1,5 +1,7 @@
 # Working on Gentle Loop
 
+Before deciding or asking about a product question, check [PRODUCT.md](docs/PRODUCT.md).
+
 ## Checks
 
 - Run `swift test --no-parallel` before opening a pull request. The suite must
