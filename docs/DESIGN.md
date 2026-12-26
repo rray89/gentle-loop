@@ -33,9 +33,12 @@ do, see [PRODUCT.md](PRODUCT.md). Current pictures are in
 - Standard macOS controls come first. The most important action gets the one filled button.
 - Focus uses a briefcase and Rest a leaf in Schedule and Today.
 
-## Where screens differ
+## Known inconsistencies
 
 - **Rest has two colors:** green in Schedule and Today, orange in the menu-bar panel, prompts
-  and break screen. Match the screen you are changing.
+  and break screen. Match the screen you are changing; do not unify them in an unrelated
+  change.
 - **The main button varies too:** purple in Schedule and Today, orange in the menu-bar panel,
   prompts and break screen, and the system accent in setup and Settings. The same applies.
+
+Open an issue before changing a rule above.

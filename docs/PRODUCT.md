@@ -1,6 +1,6 @@
 # Product principles
 
-Who Gentle Loop is for, and the principles behind how it behaves.
+What Gentle Loop is for and how it should behave.
 
 ## Who it is for
 
@@ -12,7 +12,7 @@ not for monitoring staff or children, exact per-app screen time, or medical advi
 
 1. **The plan comes first.** Show the current and next planned blocks before manual timers.
    A started block is locked, except that the Focus in progress can end earlier or later.
-   Later blocks are never pushed.
+   Never push later blocks.
 2. **Interrupt gently.** Warn first, take no keyboard focus, and never shame a skip. An
    Auto Start Rest may cover the screen. If any app is full screen when a Rest starts, the
    Rest stays on-screen. When full screen is uncertain, treat it as not full screen.
@@ -22,3 +22,8 @@ not for monitoring staff or children, exact per-app screen time, or medical advi
    without sensitive permissions.
 6. **Days follow the plan's original time zone,** not the Mac's current one.
 7. **Keep people's data readable.** Every release reads what earlier releases wrote.
+
+## Proposing a change
+
+Open an issue first for a new or removed feature, a change to these principles, a new
+permission, network use, or a change to stored data.
