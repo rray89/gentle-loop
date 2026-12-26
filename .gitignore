@@ -3,3 +3,20 @@
 DerivedData/
 node_modules/
 dist/
+
+# People's data: see docs/SECURITY.md
+*.sqlite
+*.sqlite-*
+Gentle Loop*/
+Gentle-Loop-History-*.csv
+gentle-loop-*diagnostics*
+gentle-loop-v1*
+selected-day-*.json
+selected-day-*-v1/
+legacy-json-backups/
+.history-*
+reminder-occurrences-*
+*-v1.json
+*-v1.backup.json
+*-v1.corrupt-*.json
+/ui-check/
