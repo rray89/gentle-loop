@@ -116,11 +116,27 @@ public enum GentleLoopDataEdition: Equatable, Sendable {
         return nil
     }
 
-    func executorDirectoryPath(uid: uid_t) -> String {
+    /// The folder of the launch lock and its socket. The app holds the lock for
+    /// as long as it runs, so the folder must not be one macOS cleans, as it
+    /// does /private/tmp. Its names are short because a socket's whole path is
+    /// limited to 103 bytes.
+    func executorDirectoryPath(userDirectory: String) -> String {
         switch self {
-        case .standard: "/private/tmp/com.gentleloop.executor-\(uid)"
-        case .founder: "/private/tmp/com.gentleloop.founder.executor-\(uid)"
+        case .standard: userDirectory + "/com.gentleloop.executor"
+        case .founder: userDirectory + "/com.gentleloop.founder"
         }
+    }
+
+    /// macOS's own per-user folder for files that must last, unlike the
+    /// temporary and cache folders beside it.
+    static func userDirectory() -> String? {
+        var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX))
+        let count = bytes.withUnsafeMutableBytes {
+            confstr(_CS_DARWIN_USER_DIR, $0.bindMemory(to: CChar.self).baseAddress, $0.count)
+        }
+        guard count > 1, count <= bytes.count, bytes[0] == UInt8(ascii: "/") else { return nil }
+        let path = String(decoding: bytes.prefix(count - 1), as: UTF8.self)
+        return path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 }
 

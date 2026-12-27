@@ -24,9 +24,28 @@ struct FounderDataEditionTests {
         #expect(LiveDataStoreRoot.resolve(applicationSupportDirectory: support).path == standard.path)
         #expect(GentleLoopDataEdition.standard.scheduledBreaksFolderName == "Gentle Loop Scheduled Breaks")
         #expect(GentleLoopDataEdition.founder.scheduledBreaksFolderName == "Gentle Loop Founder Scheduled Breaks")
-        #expect(GentleLoopDataEdition.standard.executorDirectoryPath(uid: 501) == "/private/tmp/com.gentleloop.executor-501")
-        #expect(GentleLoopDataEdition.founder.executorDirectoryPath(uid: 501)
-            == "/private/tmp/com.gentleloop.founder.executor-501")
+        #expect(GentleLoopDataEdition.standard.executorDirectoryPath(userDirectory: "/u") == "/u/com.gentleloop.executor")
+        #expect(GentleLoopDataEdition.founder.executorDirectoryPath(userDirectory: "/u") == "/u/com.gentleloop.founder")
+    }
+
+    /// macOS deletes files in its temporary folders after a few days, even while
+    /// the app that made them runs. Without its lock file the app stops the plan.
+    @Test func theLaunchLockIsNotInAFolderMacOSCleans() throws {
+        let userDirectory = try #require(GentleLoopDataEdition.userDirectory())
+        var info = stat()
+        #expect(stat(userDirectory, &info) == 0 && info.st_uid == geteuid() && info.st_mode & S_IFMT == S_IFDIR)
+        let launch = try M3ExecutorLaunchScope.resolve(arguments: []).directory.path
+        #expect(launch == GentleLoopDataEdition.standard.executorDirectoryPath(userDirectory: userDirectory))
+        let cleaned = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", NSTemporaryDirectory(),
+                       FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path ?? "/tmp"]
+        for folder in cleaned {
+            #expect(!launch.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/"), "\(folder)")
+        }
+        // The activation socket in it is named by 16 hexadecimal digits and ".s".
+        for edition in [GentleLoopDataEdition.standard, .founder] {
+            let socket = edition.executorDirectoryPath(userDirectory: userDirectory) + "/0123456789abcdef.s"
+            #expect(socket.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path))
+        }
     }
 
     @Test func labFoldersStaySeparateWhileTheStandardNamesAreKept() {

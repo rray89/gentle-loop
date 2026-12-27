@@ -19,7 +19,7 @@ public struct M3ExecutorLaunchScope: Sendable {
     /// The calendar scheduled breaks execute, and the private folder that keeps
     /// their selection, planning gate and per-day successors. An isolated scope
     /// keeps both inside its own directory; production uses the live store and a
-    /// per-user folder beside it, never the temporary launch directory.
+    /// per-user folder beside it, never the launch directory.
     public let calendarDataRoot: URL
     let calendarDirectory: URL
 
@@ -56,7 +56,8 @@ public struct M3ExecutorLaunchScope: Sendable {
         // checks never read, bind to or clean up each other's day records.
         let breaks = LiveDataStoreRoot.isProductionHistoryCheck(arguments: CommandLine.arguments)
             ? live.lastPathComponent + " Scheduled Breaks" : edition.scheduledBreaksFolderName
-        return Self(directory: URL(fileURLWithPath: edition.executorDirectoryPath(uid: geteuid())),
+        guard let userDirectory = GentleLoopDataEdition.userDirectory() else { throw M3ExecutorAdmissionError.unavailable }
+        return Self(directory: URL(fileURLWithPath: edition.executorDirectoryPath(userDirectory: userDirectory), isDirectory: true),
                     identity: "production:\(geteuid())", isolatedDataRoot: nil, calendarDataRoot: live,
                     calendarDirectory: live.deletingLastPathComponent()
                         .appending(path: breaks, directoryHint: .isDirectory))
@@ -82,9 +83,9 @@ public struct M3ExecutorLaunchScope: Sendable {
     }
 
     /// The executor a scheduled-breaks day is bound to. A test scope is bound to
-    /// its exact directory. The production executor's temporary directory does
-    /// not survive a restart, so production days are bound to the per-user
-    /// identity, and a day can resume and be followed after a restart.
+    /// its exact directory. The production executor's directory can be a new one
+    /// after a restart, so production days are bound to the per-user identity,
+    /// and a day can resume and be followed after a restart.
     func calendarExecutor() throws -> String {
         guard isolatedDataRoot != nil else { return identity }
         var info = stat()
